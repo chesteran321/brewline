@@ -52,17 +52,24 @@
 
 ### ADR-007 AIS 取樣而非串流 / AIS Sampling over Streaming
 
-- **狀態 Status**：Accepted
+- **狀態 Status**：Superseded（2026-12-03）by ADR-032 D1／D2：公開頁改用模擬航程；aisstream 只做 Dev 7 天 spike，結論不採用（status §10.22）。以下保留原決策供參考。
 - **背景 Context**：串流需常駐連線（EC2 或容器）或 Kinesis，皆有固定成本；作品集不需秒級即時性。
 - **決策 Decision**：每 15 分鐘以 Lambda 連線 2–3 分鐘取樣。
 - **後果 Consequences**：用量落在 Lambda 永久免費額度內；代價是位置資料延遲最高約 20 分鐘，部分短暫靠港可能漏偵測。
 
 ### ADR-008 安全服務啟用範圍 / Security Services Scope
 
-- **狀態 Status**：Proposed（待試用期實測後定案）
-- **背景 Context**：GuardDuty、Security Hub、Config 成本隨帳號與用量變動，試用期可能低估正式費用。
-- **決策 Decision（暫定）**：GuardDuty 全帳號；Security Hub 僅 Prod；Config 範圍化記錄。試用期結束前依 [11 §7](11-cost-governance.md) 定案。
-- **後果 Consequences**：以實測資料決策；定案後更新本 ADR。
+- **狀態 Status**：Accepted（2026-12-03，試用期實測後定案；原 Proposed）
+- **背景 Context**：GuardDuty、Security Hub、Config 成本隨帳號與用量變動，試用期（2026-11-09 起 30 天）可能低估正式費用；依 [11 §7](11-cost-governance.md)，推估年費超過 USD 90 才縮減。
+- **決策 Decision**：
+  - **GuardDuty**：全部 4 個帳號，ap-east-2＋us-east-1（委派管理員 Security）；S3 保護只開台北；不開 EBS Malware、Runtime、EKS、RDS、Lambda、AI Protection 等擴充。管理帳號 EBS Malware 是已知例外（無法停用；沒有 EC2，費用 0）。
+  - **Security Hub CSPM**：只有 Prod 啟用 FSBP v1.0.0；Security 帳號是委派管理員，**不啟用任何標準**；Dev、Management 不訂閱。
+  - **Config**：Prod 連續記錄（57 種，`Config.1`）、Dev 每日記錄 8 種；Security、Management 不記錄。
+  - **E2**：Dev Config 維持每日記錄，2027-01-05 月度檢視時依 12 月費用再評估。
+- **實測（2026-12-03）**：GuardDuty 過去 30 天預估每月約 USD 0.75（台北 0.62、us-east-1 0.13）→ 每年約 9；CSPM Prod 約 70 次 `ComplianceCheck`／天（USD 0.001／次）→ 約 25；Config 11 月 Prod 0.98、Dev 1.48 → 約 12、18。合計每年約 **USD 64**，低於門檻 USD 90（status §7–§9）。
+- **更正（E1）**：Security 帳號的 CIS v1.2.0、FSBP 原以為已停用，實際仍啟用（停用被 `scp-baseline` 擋下、沒有讀回）→ 每天約 32 次評估（每年約 11.5，更正前合計約 76）。2026-12-03 暫時放寬 SCP 約 6.5 分鐘停用並還原（status §9）。
+- **後果 Consequences**：安全服務約占年度預算 USD 300 的 21%。新增帳號或區域、Dev 部署頻率提高時重新估算；若超過門檻，依 11 §7 的順序縮減。停用類的操作一律讀回確認。
+- **替代方案 Alternatives considered**：Security 帳號保留 FSBP（彙整帳號本身沒有工作負載，評估項目多為帳號基線，已由 SCP 預防）；Dev 開 CSPM（Dev 只有模擬資料，同一份 IaC 已在 Prod 評估）；Config 記錄全部類型（依設定項目計費，Prod 已依 `Config.1` 擴充到 57 種）。
 
 ### ADR-009 主要區域選擇 / Primary Region Selection
 
@@ -337,7 +344,7 @@
 
 ### ADR-032 P2 資料設計與資料湖基礎 / P2 Data Design and Data Lake Foundation
 
-- **狀態 Status**：Accepted（2026-11-20，D1–D12；D8 同日修訂）；P2a（資料湖基礎）已實作（PR #78，status §10.21）；**P2b 補充 E1–E12（2026-11-21）已實作**（PR #83–#85，status §10.22）；修正 05 PRC-F-002、06 §4／§7、09 §3.4、12 DS-01／09／10；修訂 ADR-030 D9
+- **狀態 Status**：Accepted（2026-11-20，D1–D12；D8 同日修訂）；P2a（資料湖基礎）已實作（PR #78，status §10.21）；**P2b 補充 E1–E12（2026-11-21）已實作**（PR #83–#85，status §10.22）；**P2b-spike 結論（2026-12-03）：不採用 aisstream**（status §10.22）；取代 ADR-007；修正 05 PRC-F-002、06 §4／§7、09 §3.4、12 DS-01／09／10；修訂 ADR-030 D9
 - **背景 Context**：P2 涵蓋資料湖、海運追蹤（06，含 TRC-F-004）與採購分析（05）。查證結果（2026-11-19～20）：aisstream.io **沒有正式使用條款**（官方 2023 年 GitHub 留言表示目前無使用限制、無 SLA），只有岸基 AIS，5 個出口港中 4 個在非洲／南美弱覆蓋區；World Port Index 為公有領域；UN/LOCODE 授權不明確。台北 `describe-type` 對 `AWS::Glue::Database`／`Table` 回 `NON_PROVISIONABLE`，但測試 stack 實際 `CREATE_COMPLETE`（status §2）。免費額度（含 CloudWatch 告警 10 個）是**組織層級**（status §5）。
 - **決策 Decision**：
   - **D1 公開頁海運旅程用模擬航程**：真實港口（UN/LOCODE＋WPI 座標）、虛構船名與 ISO 6346 貨櫃號、決定性種子，頁面標示 `demo`。理由：沒有正式授權；岸基覆蓋撐不起產地 → 台灣的完整航程；真實船＋虛構貨物放公開頁會誤導；可重現、可回放測試（SHP-F-004）。
@@ -378,11 +385,15 @@
     - 偵測：geofence 進 15 km／出 20 km（遲滯）；`atd`＝最後一筆停泊在 POL 內的時間（「第一筆在外」會晚 40–90 分鐘）；回放測試誤差 ≤ 1 小時：Prod 24/24、Dev ×24 57/60。
     - 實際航程 5–30 天（IDBLW→TWKEL 5.1–6.6 天；規格原寫 15–40 天）。
     - 告警每環境 12（`shipment-dlq-not-empty`），組織 24。
+  - **P2b-spike 結論（2026-12-03，D2；PR #90–#94，Dev 2026-11-26～12-03）**：
+    - **S1 不採用 aisstream**：握手逾時 30 秒時，311 次執行成功 215 次（69.1%）、連線 707 次成功 215 次（30.4%），握手中位數 24.4 秒（p90 29.8 秒）；10 個港口方框只有 PABLB、BRSSZ 有穩定資料，TWKEL 7 天 7 筆，DJJIB、KEMBA、COBUN、GTPRQ、IDBLW、TWKHH、VNSGN 皆 0。生豆出口港幾乎沒有岸基覆蓋，就算連線全部成功也撐不起產地 → 台灣的航程；加上沒有條款與 SLA → 公開頁與偵測一律用模擬航程（D1），aisstream 不是任何環境的資料來源。
+    - **S2 撤銷 key**：刪除 Dev SSM 參數，並在 aisstream 刪除 key；stack 移除（CDK 不會刪除已從 app 移除的 stack → 手動 `delete-stack`）；資料由 Dev raw 30 天生命週期刪除。
+    - 共用 `shipment-dlq`（F7）的代價：spike 失敗會讓其他功能的部署驗證失敗；清空前以總數＋`requestContext.functionArn` 抽樣確認來源。
 - **後果 Consequences**：
   - 告警：P2a 後每環境 11、P2b 後 12（2026-11-21 實測）、P2e 後 13；組織合計 P2 完成後約 26（每月約 USD 1.6）。ADR-030 D9 改為管控組織總數、告警費 ≤ USD 2／月，`verify-ops-stack.sh` 與 `verify-simulator-stack.sh` 上限 ≤ 13（不變條件，不寫死目前數量）。
   - P2a 本身幾乎不增加費用（告警 +USD 0.10／月／環境）；P2a-2（Firehose）之後增加，開始前先看 Dev 費用（Dev 月預算 2026-11-20 起 USD 10）。
   - Developer 許可集（Dev）新增 Athena（只此 workgroup）、Glue 讀取、lake 讀取、`raw/_smoke/*` 寫入、`kms:ViaService = s3`；Prod 沒有人員查詢路徑。
-  - 公開頁的海運資訊全部是模擬資料；真實 AIS 只用於內部覆蓋量測。
+  - 公開頁的海運資訊全部是模擬資料；真實 AIS 只用於內部覆蓋量測（2026-12-03 結束，不採用）。
 - **替代方案 Alternatives considered**：（P2b）模擬器直接寫 DynamoDB（違反 ADR-011）、偵測器自己 `PutEvents`（白名單變寬、雙寫不一致）、每批次一個固定歷史航程（Prod 沒有持續流量）、排程輪詢位置檔（要自己記錄讀取進度）、新建模擬函數（多一個告警）；aisstream 進 Prod 並公開顯示（無授權、覆蓋不足）；Glue crawler（每次至少 10 分鐘計費、schema 漂移）；pyarrow／Glue job（要 Python 或 Glue 費用）；Lake Formation（改變權限模型）；共用一個 DLQ（D8 修訂前的方案，遮蔽失敗）；Glue 目錄加密（帳號層級副作用）。
 
 ### ADR 範本 / ADR Template
@@ -404,9 +415,9 @@
 
 | 編號 ID | 風險 Risk | 可能性 L | 影響 I | 緩解 Mitigation | 負責 Owner |
 |---|---|---|---|---|---|
-| RSK-001 | aisstream.io 服務中斷或條款變更 / AIS source outage or terms change | M | M | 擷取逾期告警；溯源頁降級顯示；評估替代來源；**ADR-032 D1／D2（2026-11-20）**：公開頁改用模擬航程，aisstream 只在 Dev spike，不是 Prod 依賴 | Chester |
+| RSK-001 | aisstream.io 服務中斷或條款變更 / AIS source outage or terms change | M | M | 擷取逾期告警；溯源頁降級顯示；評估替代來源；**ADR-032 D1／D2（2026-11-20）**：公開頁改用模擬航程，aisstream 只在 Dev spike，不是 Prod 依賴；**2026-12-03 spike 結論不採用**，已不是任何環境的依賴（風險關閉） | Chester |
 | RSK-002 | AWS 免費額度或定價政策變更 / Free tier or pricing changes | M | M | 每季複查價格；月度成本檢視 | Chester |
-| RSK-003 | 安全服務實際成本超出預估 / Security services cost overrun | M | M | 試用期實測；ADR-008 縮減順序 | Chester |
+| RSK-003 | 安全服務實際成本超出預估 / Security services cost overrun | M | M | 試用期實測（2026-12-03：每年約 USD 64，門檻 90）；ADR-008 定案；月度檢視；超過門檻依 11 §7 順序縮減 | Chester |
 | RSK-004 | CloudFront Free 方案額度或規則數不足 / Free plan limits reached | L | M | 監控用量通知；必要時升級 Pro（每月 USD 15） | Chester |
 | RSK-005 | 單人維運，無 24/7 回應 / Single maintainer, no 24/7 | H | L | 自動處置、Budget Actions、低維運架構 | Chester |
 | RSK-006 | 誤解資料授權條款 / License misinterpretation | M | M | DATA-001 未確認不上線；每季授權複查 | Chester |
