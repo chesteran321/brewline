@@ -8,8 +8,8 @@
     "test": "jest"
   },
   "dependencies": {
-    "@aws-lambda-powertools/logger": "^2.36.0",
-    "@aws-lambda-powertools/tracer": "^2.36.0",
+    "@aws-lambda-powertools/logger": "^2.37.0",
+    "@aws-lambda-powertools/tracer": "^2.37.0",
     "@aws-sdk/client-cognito-identity-provider": "^3.1169.0",
     "@aws-sdk/client-dynamodb": "^3.1169.0",
     "@aws-sdk/client-eventbridge": "^3.1169.0",
