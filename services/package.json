@@ -28,7 +28,7 @@
     "@swc/jest": "^0.2.39",
     "@types/aws-lambda": "^8.10.164",
     "@types/jest": "^30",
-    "@types/node": "^24.0.0",
+    "@types/node": "^24.19.4",
     "aws-sdk-client-mock": "^4.1.0",
     "esbuild": "0.28.2",
     "jest": "^30",
