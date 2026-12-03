@@ -1,6 +1,6 @@
 # Landing Zone 實際狀態 / Landing Zone As-Built Status
 
-> 狀態 Status：**P0、P1 完成；P2a 資料湖基礎、P2a-2 訂單事件、P2b 海運追蹤（訂艙、模擬航程、航程偵測）完成**——CI/CD、共用資料基礎、訂貨模組 A1–A4、模擬器 S1、溯源 S2a–S2d、資料湖基礎 P2a 與訂單事件 P2a-2（§10.21）、海運追蹤 P2b-1／P2b-2（§10.22，ADR-032 補充 E1–E12；Dev 運行觀察 11-23～25 完成）；FSBP 100%；下一步 **P2b-spike aisstream**（Dev 7 天）→ P2c 公開頁旅程（TRC-F-004）→ P2d IFTSTA，之後採購分析 / P0, P1, P2a, P2a-2 and P2b complete; next: P2b-spike（2026-11-23）
+> 狀態 Status：**P0、P1 完成；P2a 資料湖基礎、P2a-2 訂單事件、P2b 海運追蹤（訂艙、模擬航程、航程偵測）、P2b-spike aisstream（結論：不採用）完成**——CI/CD、共用資料基礎、訂貨模組 A1–A4、模擬器 S1、溯源 S2a–S2d、資料湖基礎 P2a 與訂單事件 P2a-2（§10.21）、海運追蹤 P2b-1／P2b-2（§10.22，ADR-032 補充 E1–E12；Dev 運行觀察 11-23～25 完成）、P2b-spike（§10.22，Dev 7 天，2026-12-03 結束並刪除）；FSBP 100%；ADR-008 定案（2026-12-03，§7–§9）；下一步 **P2c 公開頁旅程**（TRC-F-004）→ P2d IFTSTA，之後採購分析 / P0, P1, P2a, P2a-2, P2b and the P2b-spike complete (aisstream not adopted); ADR-008 accepted; next: P2c
 > 作者 Author：Chester Huang
 > **優先順序 Precedence：本文件記錄實際建置結果。與 `docs/00`–`docs/14`（v0.1 初稿）衝突時，以本文件為準。**
 > This document records what was actually built. Where it conflicts with the v0.1 drafts in `docs/00`–`docs/14`, this document wins.
@@ -102,6 +102,7 @@
     - `LakeRead`：lake bucket 讀取；`LakeSmokeWrite`：`PutObject`／`DeleteObject` **只限** `raw/_smoke/*`；`AthenaResults`：結果 bucket 讀寫。
     - `LakeKmsViaS3`：`kms:Decrypt`／`GenerateDataKey` **只限** `kms:ViaService = s3.ap-east-2.amazonaws.com`（既有 `KmsOnlyViaDynamoDbDev` 不變）→ Developer 仍解不開 SSM SecureString。
     - 已驗證（Developer 真實憑證，2026-11-20）：T1 正向寫 smoke 物件（不帶加密標頭 → 預設加密套 CMK＋Bucket Key）、查詢 `SUCCEEDED`（掃描 72 bytes、結果 `2 3`、結果物件 `aws:kms`＋CMK）；反向 T2 `primary` workgroup → `AccessDeniedException`；T3 160 MB → `CANCELLED`「Bytes scanned limit was exceeded」（`scanned = 104857600`）；T4 寫 `raw/other/` → `no identity-based policy allows`；T5 `alias/aws/s3`、T5b `--sse AES256` → `explicit deny in a resource-based policy`；T6 SecureString → `kms:Decrypt … no identity-based policy allows`。附帶反向：Dev Developer `ListBucket` Prod lake → `no resource-based policy allows`（跨帳號）。
+  - **2026-11-26 補權限**（同上流程：管理帳號 Admin，備份 `~/backup-devps-alarms-20261126` → `jq` 只新增 → 舊 17 條 `diff` 相同、共 18 條 → put → 讀回一致 → provision 到 Dev `SUCCEEDED`；只有 Dev）：`AlarmsReadOnly`：`cloudwatch:DescribeAlarms`、`DescribeAlarmHistory`，Resource `*`、`aws:RequestedRegion = ap-east-2`。已驗證：Developer 正向列出 12 個告警與歷史；反向 us-east-1 → `no identity-based policy allows`；政策模擬 `SetAlarmState`／`PutMetricAlarm`／`DeleteAlarms`／`DisableAlarmActions` = `implicitDeny`。`DescribeAlarms` 不指定名稱時，IAM 以 `arn:aws:cloudwatch:<region>:<account>:alarm:*` 授權。
   - 已驗證：正向 SSM 讀取、DynamoDB put／get／delete item（KMS 經 DynamoDB 自動解密）；反向 `delete-table`、`iam create-user` 皆 `explicit deny in an identity-based policy`；KMS 以政策模擬器驗證（Dev Admin 執行 `simulate-principal-policy`）：`DisableKey`、`ScheduleKeyDeletion`、`PutKeyPolicy`、`DisableKeyRotation` 為 `explicitDeny`，直接 `kms:Decrypt` 為 `implicitDeny`（`kms:ViaService` 生效）；brewline-prod 無此許可集。
 - **ReadOnly 許可集加上 `SecurityAudit`**（2026-11-11，重新佈建 4 個帳號）：「稽核員」組合，可讀 Config、Security Hub CSPM、IAM／S3／KMS 等安全設定，**不能讀資料內容**；不含 CloudShell（只用主控台）。
   - 已驗證（Prod ReadOnly 主控台）：正向 Config 資源清單看到 `brewline-prod-core`（合規）、Security Hub CSPM `DynamoDB.2` 通過；反向 DynamoDB 探索項目 `dynamodb:Scan` 被拒（`no identity-based policy allows the action`）。
@@ -320,7 +321,8 @@
 - 只開台北與 us-east-1；其他區域由 `scp-region-restrict` 從源頭阻擋。
 - **已知例外**：管理帳號 ap-east-2 偵測器由 `create-detector` 建立時套用預設值開啟了 EBS Malware Protection；成為成員後成員與委派管理員都無法停用（自動啟用「所有帳戶」時也無法取消關聯）。該帳號無 EC2，不會觸發掃描。於試用期決策點確認費用為 0。（**2026-11-20 補註**：盤點發現 BrewLine 之前的實驗留下一台停機、無 EBS 磁碟的 `ml-api-server`（t3.micro）及其 SG、IAM 角色＋instance profile、key pair、2 個 CloudWatch 告警，已依依賴順序全部清理；**自 2026-11-20 起管理帳號確實沒有 EC2**、台北與 us-east-1 告警 0 個、S3 bucket 0 個、台北 Glue 資料庫 0 個；預設 VPC 保留。教訓：停機的 instance 仍保留主要 ENI，只有 terminate 才刪除；清理前要整串盤點 instance、EBS、快照、AMI、EIP、profile、SG、key pair、告警、SNS；沒有在用但仍有權限的身分也是清理對象。）
 - 教訓：成員帳號要先調好偵測器功能再加入成員；加入後設定權移交委派管理員。
-- 試用期：2026-11-09 起 30 天（每帳號每區域）。
+- 試用期：2026-11-09 起 30 天（每帳號每區域，約 12-09～10 結束）。
+- **試用期實測（2026-12-03，委派管理員 `get-usage-statistics`，過去 30 天預估，USD）**：台北 Management 0.004、Prod 0.21、Dev 0.34、Security 0.07（合計 0.62）；us-east-1 合計 0.13 → 每月約 **0.75**、每年約 **9**；沒有 EBS、Flow Logs、DNS 的計費用量。管理帳號 Cost Explorer 的 GuardDuty 只有 `FreeEventsAnalyzed` → **EBS Malware 例外費用為 0**。ADR-008 定案（§11）：範圍不變。
 
 ---
 
@@ -338,6 +340,7 @@
   - **實際記錄到（Prod，2026-11-13 10:54）**：VPC 1、Subnet 3、SecurityGroup 1、NetworkAcl 1（預設 VPC）、CloudFormation::Stack 5、Cognito::UserPool 1、Events::EventBus 1、Athena::WorkGroup 1、Lambda::Function 6；**IAM::Role 0、ApiGatewayV2::Api／Stage 0**（台北限制，見 §2）；RDS 等 0（無資源）。
   - 費用：Config 按**記錄到的設定項目**收費，沒有資源的類型為 0 元。新增 14 個資源 ≈ USD 0.04（一次）；之後主要是每次部署的 stack 變更 ≈ USD 0.4／月。
   - 變更方式：Prod Admin，`describe-configuration-recorders` 備份 → `jq` 只合併 `resourceTypes` → `diff` 確認其他欄位不變 → `put-configuration-recorder`（整份覆寫）。`scp-baseline` 刻意允許 `PutConfigurationRecorder`（§4.1）。
+- **費用實測（2026-11，ADR-008）**：Prod USD 0.98、Dev 1.48（每年約 12、18）。Dev 雖是每日記錄，費用仍隨部署次數增加（部署日尖峰）。決定（2026-12-03，ADR-008 E2）：Dev 維持每日記錄 8 種類型，2027-01-05 月度檢視時依 12 月實際費用再評估（排除 `AWS::Lambda::Function` 或關閉 Dev Config）。
 - 使用服務連結角色 `AWSServiceRoleForConfig`；保留期 365 天；快照每 24 小時。
 - 交付到 `brewline-security-config-978684888186`（Security 帳號；版本控制；無 Object Lock；目前版本 365 天過期、非目前版本 30 天）。Bucket policy 以 `aws:SourceAccount` 允許 062868712468、610935435571。
 - **缺口**：CloudFront 設定只記錄在 us-east-1 的 Config，本專案未記錄 → 改由 CDK + cdk-nag 部署前檢查。
@@ -355,12 +358,18 @@
 
 | 帳號 | Security Hub CSPM | 標準 |
 |---|---|---|
-| brewline-security | ✅（委派管理員） | **無**（預設的 FSBP、CIS v1.2.0 已停用） |
+| brewline-security | ✅（委派管理員） | **無**（2026-12-03 停用；在此之前 FSBP、CIS v1.2.0 其實一直啟用，見下方更正） |
 | brewline-prod | ✅ | **只有 AWS FSBP v1.0.0** |
 | brewline-dev、Management | ❌ | — |
 
 - 不用 CIS：帳號基線項目已由 SCP、Identity Center 以預防性控制達成；FSBP 涵蓋本專案實際使用的 Serverless 服務。
 - 試用期：2026-11-09 起 30 天。
+
+**更正（2026-12-03）：Security 帳號的標準之前其實沒有停用**。試用期檢查時，Cost Explorer 顯示 Security 帳號每天約 32 次 `ComplianceCheck`（USD 0.001／次，每年約 11.5）→ `get-enabled-standards`：CIS v1.2.0 與 FSBP v1.0.0 都還在（`INCOMPLETE`）、`AutoEnableControls = true`，CloudWatch.1–14、Config.1 皆 FAILED。推測當初停用時被 `scp-baseline` 的 `ProtectSecurityServices`（拒絕 `securityhub:BatchDisableStandards`，§4.1）擋下，而且沒有讀回確認。`INCOMPLETE`＝標準仍啟用、只是部分控制項無法評估，不是「停用」。
+- 處理（ADR-008 E1，管理帳號 Admin＋Security Admin）：備份 `scp-baseline`（`p-jzberlon`）→ 暫時版只移除 `securityhub:BatchDisableStandards`（`diff` 只有一行）→ **02:05:16Z** 套用 → Security 帳號以訂閱 ARN `batch-disable-standards`（兩個標準 `DELETING`）→ **02:11:50Z** 還原 → 讀回與備份完全相同。SCP 放寬約 **6 分 34 秒**。
+- 驗證：正向 Security `get-enabled-standards` 為空；反向 用已不存在的訂閱 ARN 執行 `batch-disable-standards` → `explicit deny in a service control policy`（還原已生效；就算通過也無害）；Prod 仍只有 FSBP v1.0.0 `READY`；管理帳號未訂閱 CSPM（`InvalidAccessException`）。Security 帳號剩下 16 筆 ACTIVE finding（CloudWatch.1–14、Config.1 ×2）的 `UpdatedAt` 全是停用前（2026-12-02T18:12–18:13Z）→ 不再評估，等待系統非同步封存（§13）。
+- 費用（試用期實測；`SecurityHubProduct:FindingsIngestion` 免費）：Prod 11 月 1,543 次 `ComplianceCheck`（約 70 次／天，每年約 25）；Security 修正後 0。Cost Explorer 依帳號加總的用量約為用量頁的 7 倍，差額是免費的 finding 接收 → **要依 `USAGE_TYPE` 拆開看**；CSPM 用量頁只顯示目前登入的帳號。
+- 教訓：停用類的操作（停用標準、關閉功能）完成後要**讀回確認狀態**；被 SCP 擋下而沒有讀回，就變成文件與實際不符，而且持續計費。
 
 已處理的 finding（Prod，2026-11-13；**2026-11-19 全面整理，見下方**）：
 
@@ -1046,6 +1055,52 @@ GSI1（2026-11-12，訂貨 A1a，PR #13、#16）：
 - 健康檢查（11-23、24、25 每次）：5 個告警 `OK`、`simulator-dlq`／`shipment-dlq`／`lake-dlq` 皆 0；三天沒有 `run-errors`。
 - **ETA 觀察**：SIMV-15 離港 3.7 小時後 ETA `23:24Z`（計畫 `19:52Z`，晚 3.4 小時）→ 21:50 收斂到 `19:51:57Z`；SIMV-06 離港 3 小時後誤差 +18 分。原因：E11 用最近 6 小時平均航速，離港後 6 小時內仍包含停泊（0 節）→ 偏晚，之後收斂。不影響 `DEPA`／`ARRI`；P2c 公開頁若顯示 ETA，要考慮離港初期的偏差（例如只用離港後的點）。
 
+#### P2b-spike aisstream（Dev 7 天，2026-11-26～12-03，ADR-032 D2／D9，PR #90–#94；結論：**不採用**）
+
+| 項目 | 內容 |
+|---|---|
+| Stack（**已刪除**） | `brewline-dev-ais-spike`（只在 Dev）：取樣函數 `brewline-dev-ais-spike-sampler`（256 MB、150 秒、保留併發 1、非同步重試 0 → `shipment-dlq`）；排程群組 `brewline-dev-ais-spike`、`cron(10,40 * * * ? *)` Asia/Taipei、`2026-11-26T12:00Z → 2026-12-03T12:00Z`；Glue 表 `brewline_raw.ais_static`；不新增告警 |
+| 取樣 | WSS `stream.aisstream.io`（`permessage-deflate`）；10 個港口方框；`PositionReport`＋`ShipStaticData`；連線 120 秒；握手失敗指數退避最多 3 次；寫 `raw/positions/source=ais/`、`raw/ais-static/`（偵測函數會讀到，沒有對應貨運 → 只計數） |
+| API key | Dev SSM SecureString `/brewline/dev/ais/api-key`（手動建立，§13）；執行時讀取，不放環境變數、不寫日誌 |
+| 日誌 | 只有數量與耗時（每個方框的筆數與船數、`openMs`、`failedAttempts`）；不含 MMSI、船名、座標 |
+| 費用 | 約 USD 0（Lambda 約 12,600 GB-秒，組織免費額度內；S3 PUT 約 700 次） |
+
+統計（2026-12-03，`filter-log-events` 只抓摘要日誌＋jq）：
+
+| 指標 | A：握手逾時 10 秒（#92～#93，22 次） | **B：握手逾時 30 秒（#93 之後，11-27 08:40～12-03 19:40，311 次）** |
+|---|---|---|
+| 成功的執行 | 2（9%） | **215（69.1%）** |
+| 連線成功率（含重試） | — | 215／707（**30.4%**） |
+| 失敗的連線 | 全部 `handshake_timeout` | `handshake_timeout` 534、`http_503` 3、`closed_1006` 3 |
+| 握手時間（成功時） | — | 中位數 **24.4 秒**、p90 29.8 秒、最大 33.7 秒（貼近逾時 → 分布被逾時截斷） |
+| 每次成功的位置筆數 | — | 中位數 17（2–71）；合計位置 4,067、靜態 2,347 |
+
+| 港口方框 | 有資料的次數 | 位置筆數 | 最多船數 |
+|---|---|---|---|
+| PABLB | 184 | 2,046 | 58 |
+| BRSSZ（Dev 測試批次） | 216 | 2,014 | 21 |
+| TWKEL | 6 | 7 | 1 |
+| DJJIB、KEMBA、COBUN、GTPRQ、IDBLW、TWKHH、VNSGN | 0 | 0 | 0 |
+
+- 資料完整性：B 段 311 次＝排程應有的次數（6 天 × 48＋23），沒有漏執行；`filter-log-events` 449 筆＝333 次執行＋116 行 runtime `Invoke Error`（＝失敗 20＋96，沒有 `message` 欄位，不計）；#92 之前的失敗只記錯誤類別，不在統計內（只影響 A 段）。
+- **結論（ADR-032 D2，2026-12-03，S1＝A）：不採用 aisstream**，P2b 維持只用模擬航程（D1）。理由：① 涵蓋：6 個生豆出口港只有 PABLB 有資料，進口港 TWKEL 7 天只有 7 筆、TWKHH 0（岸基接收站分布，DS-01 預期）；② 可靠度：執行成功率 69%、連線 30%、握手中位數 24 秒，BETA、沒有 SLA；③ 沒有正式使用條款。延長逾時也許能提高成功率，但解決不了涵蓋問題。
+- 收尾（2026-12-03，Dev）：
+  - 停止：排程到期後仍顯示 `ENABLED`，但 20:05 之後 0 筆日誌、最後一次 `11:42:13Z`（19:40 那一輪）→ 判斷是否停止看執行紀錄，不看 State。
+  - `shipment-dlq` 95 則＝上次清空（11-27 08:14Z）後的 spike 失敗 95 次；抽樣 8 個 requestId 全部是 `brewline-dev-ais-spike-sampler`／`RetriesExhausted`／`no AIS messages` → Dev Admin `purge-queue` → 0；反向 Developer `purge-queue` → `AccessDenied`。
+  - 本 PR 移除 stack、取樣函數、測試、驗證腳本與 `ws` 套件（`app.ts`、`config.ts`、`deploy.yml`、`services/package*.json` 回到 #90 之前的內容）；**CDK 不會刪除已從 app 移除的 stack** → Dev Admin `delete-stack`（排程、函數、角色、log group、`ais_static` 表一起刪除）。
+  - Dev Admin `delete-stack` → `DELETE_COMPLETE`；驗證 stack、排程（`list-schedules` 0）、函數、`ais_static` 表皆 not found；反向 `brewline-dev-shipment` 狀態不變、`positions` 表仍在、`shipment-dlq` 0。
+  - API key（S2＝A）：刪除 SSM `/brewline/dev/ais/api-key`（手動建立，不在 stack 內）→ `ParameterNotFound`；aisstream 網站上的 key 已由本人刪除（2026-12-03）。
+  - 資料：`raw/positions/source=ais/`、`raw/ais-static/` 由 Dev raw 生命週期 30 天刪除（最後一批約 2027-01-02，D2）；`positions` 表 projection 與偵測器 schema 的 `ais` 值保留到資料刪除後。程式保留在 git 歷史（`0a80981`）。
+
+教訓（P2b-spike）：
+- EventBridge Scheduler `StartDate`／`EndDate` 必須有毫秒（`yyyy-MM-ddTHH:mm:ss.SSSZ`）：synth、單元測試都抓不到，只在部署時報錯（#90 → #91）→ synth 時用服務的格式完整比對。開始時間不能早於現在 5 分鐘以上（停用後再啟用也一樣）→ 期間不手動停用排程，要改就用 PR 改日期。
+- 不記機密 ≠ 什麼都不記：HTTP 狀態碼、`err.code`、是否連上、耗時都是安全且關鍵的診斷資訊，第一版就要有（#92）。逾時用實測決定；「手動成功、排程失敗」先懷疑自己設的限制（10 秒握手逾時，#93）。
+- 共用 DLQ 的代價：spike 失敗會讓其他功能的部署驗證失敗；清空前用「總數對得上＋抽樣 `requestContext.functionArn`」確認來源。
+- 只 Re-run 同一個 commit 時，custom resource 觸發的檢查（smoke test）不會重跑，有時間窗的驗證會失敗 → 用新 commit 重新部署（#94）。
+- 統計前先證明資料完整（執行次數＝排程應有次數、事件數＝執行數＋失敗的 runtime 行數），並把「自己的設定造成的失敗」（A 段）和服務本身的表現（B 段）分開。
+- 升級 CDK CLI（Dependabot #86）：比對前後範本，asset 雜湊會因打包路徑不同而改變，不代表程式碼改變。
+
+
 教訓 / Lessons：
 - （2026-11-21）**唯讀驗證角色看不到 Lambda 環境變數的值**（回傳 `null`）。A4d 的 `verify-notify-stack.sh` 已有同樣處理，新腳本沒有沿用 → Dev 驗證失敗、Prod 跳過（#84 → #85）。驗證「強制的控制」（IAM 政策模擬）而不是「設定值」；設定值只在看得到時判定，看不到印 ℹ️。新寫驗證腳本前先 `grep` 既有腳本的同類檢查。
 - （2026-11-21）**冪等鍵不含座標，但內容（`planned_arrival`）由座標決定**：開始訂艙後改座標 → 同一個鍵內容不同 → 422 → 違規告警。因此暫定座標時模擬器拒絕訂艙與寫檔（`coordinates_status`），換成 WPI 後才啟動。
@@ -1065,7 +1120,7 @@ GSI1（2026-11-12，訂貨 A1a，PR #13、#16）：
 
 | ADR | 標題 | 狀態 | 決策摘要 |
 |---|---|---|---|
-| ADR-008 | 安全服務範圍 | Proposed → 待 2026-12-04 定案 | GuardDuty 全帳號（台北＋us-east-1，只開 S3 保護於台北）；Security Hub CSPM 只 Prod（FSBP）；Config 只 Prod（連續）＋ Dev（每日）、8 種類型；管理帳號 EBS Malware 例外（§7） |
+| ADR-008 | 安全服務範圍 | **Accepted（2026-12-03，試用期實測）** | GuardDuty 全帳號（台北＋us-east-1，S3 保護只開台北；不開 EBS Malware、Runtime 等擴充；管理帳號 EBS Malware 例外費用 0，§7）；Security Hub CSPM 只 Prod（FSBP），Security 為委派管理員、**不開任何標準**（12-03 更正，§9）；Config 只 Prod（連續）＋ Dev（每日）；實測年費約 USD **64**（GuardDuty 9、CSPM Prod 25、Config Prod 12＋Dev 18；更正前 76），低於 docs/11 §7 門檻 USD 90；E2：Dev Config 在 2027-01-05 月度檢視再評估 |
 | ADR-009 | 主要區域 | **Accepted** | ap-east-2；28 項服務 27 項可用；例外見 §2 |
 | ADR-013 | Identity Center 單一區域 | Accepted | 不用多區域（需多區域 KMS CMK，約 USD 24/年）；區域故障時以 break-glass 登入 |
 | ADR-014 | CloudTrail 用 SSE-S3 | Accepted | KMS 每檔一次請求持續計費；保護來自跨帳號存放＋Object Lock＋SCP |
@@ -1085,7 +1140,7 @@ GSI1（2026-11-12，訂貨 A1a，PR #13、#16）：
 | ADR-027 | 訂單狀態機與 staff 端點 | Accepted（2026-11-13） | 狀態以 DynamoDB 為準；一個交易＝訂單（樂觀鎖：原狀態）＋庫存；staff 函數不扮演租戶角色、無 Put／Delete（§10.9） |
 | ADR-026 | 事件層：Streams → Lambda → EventBridge | Accepted（2026-11-13） | 台北沒有 Pipes／Archive；自訂 bus、白名單 detail、`event_id` 去重、Logs 規則留存、DLQ SSE-SQS（§10.10） |
 | ADR-031 | 溯源（docs/04）範圍與設計（S2 決策 D1–D9） | Accepted（2026-11-18） | D1 S2＝生豆批次（8 個種子）＋烘焙批次＋QR＋公開頁＋staff 追溯＋召回＋模擬烘焙廠；航程（SHP）、天氣（PRC）、換批、召回寄信延後。D2 公開頁＝S3 預先產生的白名單 JSON 投影（事件觸發），讀取路徑沒有 Lambda／API／DynamoDB。D3 CloudFront 統一費率 **Free 方案**（WAF＋IP 速率限制＋DDoS，`AWS::PricingPlanManager::Subscription`）；快取用 `Cache-Control: max-age=300`；不合格時退回 pay-as-you-go 不掛 WAF。D4 us-east-1 `edge`（ACM、CLOUDFRONT web ACL）→ config → 台北 `trace`（bucket、OAC、distribution、方案訂閱）；describe-type 實測台北可建 Distribution／Subscription、不能建 ACM。D5 鄰接清單，不加 GSI2。D6 `brewline/roastery` scope＋`simulator-roastery` 群組，伺服器端 synthetic 保護。D7 補貨（樂觀鎖）。D8 模擬操作員節奏（同一輪確認 90%、16:05 排烘、隔天烘焙／出貨、2 天後完成）。D9 QR 128-bit、召回 admin only（§10.17）。**2026-11-20 全部實作完成**（S2a–S2d，§10.17–§10.20） |
-| ADR-032 | P2 資料設計（D1–D12）與資料湖基礎 | Accepted（2026-11-20；P2a、P2a-2、P2b 已實作） | D1 公開頁海運旅程用模擬航程（真實港口、虛構船名與貨櫃號、`demo`）；D2 aisstream 只在 Dev spike 7 天、不進 Prod；D3 raw → curated 用 Athena UNLOAD（Step Functions Standard，先清分區）；D4 Glue 由 CDK 定義、partition projection、不用 crawler、不開 Lake Formation；D5 SSE-KMS 沿用資料層 CMK＋Bucket Key；D6 訂單事件經 Firehose 進 `raw/events/`；D7 專用 workgroup（強制設定、Prod 1 GB／Dev 100 MB）；**D8（修訂）每模組一個 DLQ＋告警**（lake／shipment／procurement）；D9 aisstream spike 每 30 分、256 MB、120 秒；D10 儀表板預先計算；D11 溯源頁航跡同源 SVG；D12 EDI（IFTSTA）依 UNECE 公開目錄自行設計。另：Glue 目錄不加密（帳號層級單例）；bucket policy 用 `Null`＋`StringNotEquals`；`describe-type` 判讀規則（§2）。P2a-2：input transformer 結尾 `\n`（Dev 實測通過）、只收兩種訂單事件、不新增告警、Bucket Key 的 KMS 加密內容＝bucket ARN。**P2b 補充 E1–E12（2026-11-21，已實作）**：港口依批次補為 10 個（TW 沒有海運）、只做直航、每批次 28 天一櫃、訂艙走公開 API、位置寫 `raw/positions/source=sim/`、同一個 run 函數＋30 分排程、S3 → EventBridge（L1）、Streams 發布 `Vessel*`、DCSA T&T 2.2.0 只做 `DEPA`／`ARRI`、Dev ×24、虛構識別碼（`DMQU`）、ETA、不回補。詳見 docs/14（§10.21、§10.22） |
+| ADR-032 | P2 資料設計（D1–D12）與資料湖基礎 | Accepted（2026-11-20；P2a、P2a-2、P2b 已實作；P2b-spike 2026-12-03 結束） | D1 公開頁海運旅程用模擬航程（真實港口、虛構船名與貨櫃號、`demo`）；D2 aisstream 只在 Dev spike 7 天、不進 Prod；D3 raw → curated 用 Athena UNLOAD（Step Functions Standard，先清分區）；D4 Glue 由 CDK 定義、partition projection、不用 crawler、不開 Lake Formation；D5 SSE-KMS 沿用資料層 CMK＋Bucket Key；D6 訂單事件經 Firehose 進 `raw/events/`；D7 專用 workgroup（強制設定、Prod 1 GB／Dev 100 MB）；**D8（修訂）每模組一個 DLQ＋告警**（lake／shipment／procurement）；D9 aisstream spike 每 30 分、256 MB、120 秒；D10 儀表板預先計算；D11 溯源頁航跡同源 SVG；D12 EDI（IFTSTA）依 UNECE 公開目錄自行設計。另：Glue 目錄不加密（帳號層級單例）；bucket policy 用 `Null`＋`StringNotEquals`；`describe-type` 判讀規則（§2）。P2a-2：input transformer 結尾 `\n`（Dev 實測通過）、只收兩種訂單事件、不新增告警、Bucket Key 的 KMS 加密內容＝bucket ARN。**P2b 補充 E1–E12（2026-11-21，已實作）**：港口依批次補為 10 個（TW 沒有海運）、只做直航、每批次 28 天一櫃、訂艙走公開 API、位置寫 `raw/positions/source=sim/`、同一個 run 函數＋30 分排程、S3 → EventBridge（L1）、Streams 發布 `Vessel*`、DCSA T&T 2.2.0 只做 `DEPA`／`ARRI`、Dev ×24、虛構識別碼（`DMQU`）、ETA、不回補。**P2b-spike 結論（2026-12-03）**：不採用 aisstream（7 天：執行成功率 69%、連線 30%、握手中位數 24 秒；6 個出口港只有 PABLB 有資料，TWKHH 0）；stack 刪除、key 撤銷，資料由 30 天生命週期刪除；ADR-007 由 D1／D2 取代。詳見 docs/14（§10.21、§10.22） |
 | ADR-030 | 模擬器（docs/07）範圍與設計（S1 決策 D1–D9） | Accepted（2026-11-17） | D1 S1＝租戶＋訂單＋重複下單異常；生豆／烘焙批次 → S2（溯源），貨櫃／DCSA／IFTSTA／EDI 異常 → S3（P2）。D2 專用 `simulator` app client（`ADMIN_USER_PASSWORD_AUTH`）＋每人隨機密碼存 SSM SecureString（CMK）；pre token 限制此 client 只發 scope 給 `simulator` 群組。D3 部署時 custom resource 建 40 個使用者（先啟用 30，每月依日期啟用 1–2）；執行函數只有 `AdminInitiateAuth`。D4 Dev、Prod 都跑（Prod 每天 5–40、Dev 2–6；每筆 1–3 個商品 × 1–5 kg；跳過庫存偏低）；首次部署 `paused`。D5 S1 不推進訂單（逾時取消），S2 再設計烘焙廠操作員。D6 `synthetic: true` 由伺服器依 `cognito:groups` 標記於訂單與事件。D7 `state` 參數只在首次建立時寫入（Dev 可由 Developer 切換）、`config` 由 CDK 管理；`scp-budget-lockdown` 加 `cognito-idp:AdminInitiateAuth`。D8 台北 08:05–19:05 每小時；冪等鍵＝hash(種子, 日期, 小時, 序號)；重現性以 dry-run 計畫雜湊驗證。D9 不建自訂指標；預期失敗即函數錯誤 → `Errors` 告警；每帳號告警 ≤ 10。前置：S0（RSK-017）完成。**D9 修訂（2026-11-20）**：CloudWatch 告警免費額度 10 個是**全組織**共用（含管理帳號；Free Tier 頁 `Global-CW:AlarmMonitorUsage` 實測），每帳號 ≤ 10 的前提不成立 → 改為管控組織總數、告警費預算 ≤ USD 2／月、每環境 ≤ 13（P2 每模組一個 DLQ 告警，ADR-032 D8）；**不合併 DLQ**（§10.20） |
 
 | 風險 | 內容 | L | I | 緩解 |
@@ -1142,6 +1197,7 @@ GSI1（2026-11-12，訂貨 A1a，PR #13、#16）：
 | 06 §4、§7 | aisstream 取樣改為每 30 分、256 MB、連線 120 秒（ADR-032 D9）；SHP-N-003 新鮮度 ≤ 35 分；公開頁旅程改用模擬航程（D1）；aisstream 只在 Dev spike（D2） |
 | 05 PRC-F-002 | raw → curated 改用 **Athena UNLOAD**（Step Functions），取代 pyarrow（ADR-032 D3） |
 | 09 §3.4 | Firehose 只用於訂單事件（ADR-032 D6）；Glue 由 CDK 定義＋partition projection，不用 crawler（D4） |
+| 06 §4、§7、12 DS-01、ADR-007 | aisstream 結論（2026-12-03）：不採用，不是任何環境的資料來源；06 的 aisstream 取樣流程只剩歷史意義（位置一律來自模擬器 `source=sim`）；DS-01 補上 spike 實測（§10.22）；ADR-007（AIS 取樣）改為 Superseded |
 | 12 DS-01、DS-09、DS-10 | DS-01 aisstream 改「部分查證」：官方 2023 留言表示目前無使用限制、無 SLA、無正式條款；只有岸基 AIS，非洲／南美覆蓋弱；DS-09 UN/LOCODE 授權不明確 → 只用 7 個代碼並註明出處；DS-10 World Port Index 為美國政府作品、公有領域 |
 | 11 COST-021 | Dev 月預算 USD 5 → **10**（2026-11-20，§5） |
 | 11、ADR-030 D9 | 「每帳號告警 ≤ 10 免費」改為「免費 10 個是全組織共用；告警費 ≤ USD 2／月、每環境 ≤ 13」 |
@@ -1167,7 +1223,7 @@ GSI1（2026-11-12，訂貨 A1a，PR #13、#16）：
 | ✅ 2026-11-20 | WAF 帳單確認：Free 方案訂閱後不再按時計費（§10.19） |
 | 有空時 | break-glass 第二個 MFA 裝置、紙本備份 |
 | 有空時 | 手動建立的預算日後改由 CDK 管理（或匯入） |
-| **2026-12-04** | 試用期決策點：GuardDuty、Security Hub CSPM 用量頁；確認管理帳號 EBS Malware 費用為 0；依 11 §7 定案 ADR-008；**依 12 月實際費用評估降低 Dev AWS Config 費用**（排除 `AWS::Lambda::Function` 或關閉 Dev Config） |
+| ✅ 2026-12-03 | 試用期決策點（提前一天）：GuardDuty 每年約 USD 9、管理帳號 EBS Malware 0（§7）；CSPM 發現 Security 帳號標準未停用 → 暫時放寬 SCP 停用並還原（§9）；ADR-008 定案（§11）；Dev Config 維持每日記錄（E2，1/5 再看，§8） |
 | ✅ 2026-11-10 | `.gitignore` 補強；`infra/app` 初始化；PR／Deploy workflow；pipeline-check stack 驗證 Dev、Prod 整條管線（§10.4，PR #1） |
 | ✅ 2026-11-10 | ruleset required status check `checks`；`.github/dependabot.yml` |
 | ✅ 2026-11-10 | 本機 `D:\brewline` 改為 `git clone` GitHub repo |
@@ -1210,9 +1266,15 @@ GSI1（2026-11-12，訂貨 A1a，PR #13、#16）：
 | ✅ 2026-11-25 | P2b Dev 運行觀察：第一筆訂艙、位置檔、`DEPA`、`ARRI` 與 V2–V8 全部通過（§10.22） |
 | 2026-12-06 前後 | P2b Prod 觀察（P1）：第一筆訂艙 11-29 08:05、第一個 `DEPA` 12-06 約 12:20、第一個 `ARRI` 12-25 約 06:20（Prod Admin，只讀；§10.22） |
 | 待決 | 轉運／經停（ADR-032 補充 E8，P2b 只做直航）；庫存與到港連動（E2，目前補貨不看到港） |
-| P2 | 下一步：P2b-spike aisstream（Dev 7 天）→ P2c 公開頁旅程（TRC-F-004，D11）→ P2d IFTSTA（D12）→ 採購分析 P2e–P2f（docs/05；`procurement-dlq`）；curate 工作流（Athena UNLOAD，D3）在 P2e 第一個使用者出現時建立 |
+| ✅ 2026-12-03 | P2b-spike 結束：7 天統計、結論不採用（S1）、`shipment-dlq` 95 則確認來源後清空、stack 刪除、API key 撤銷（SSM 參數＋aisstream 網站，S2，§10.22） |
+| 2026-12-04 | Security 帳號 CSPM 的 16 筆 ACTIVE finding 封存為 0（`UpdatedAt` 不再更新就不影響費用，§9） |
+| 2026-12-05 後 | Cost Explorer：Security 帳號 `ComplianceCheck` 12-04 起為 0；Prod 約 70 次／天（§9） |
+| 2026-12-10 後 | GuardDuty 試用結束後第一週的實際費用 ≈ 預估（約 USD 0.75／月，§7） |
+| 2027-01-02 後 | Dev lake 的 `raw/positions/source=ais/`、`raw/ais-static/` 已由生命週期刪除（§10.22）；之後評估移除 `positions` 表 projection 的 `ais` 值與偵測器 schema 的 `ais` |
+| 2027-01-05 | 月度檢視：Dev Config 費用（ADR-008 E2）、告警超出組織免費額度的費用 |
+| P2 | 下一步：P2c 公開頁旅程（TRC-F-004，D11）→ P2d IFTSTA（D12）→ 採購分析 P2e–P2f（docs/05；`procurement-dlq`）；curate 工作流（Athena UNLOAD，D3）在 P2e 第一個使用者出現時建立 |
 | ✅ 2026-11-23 | P2b-spike 前置：aisstream API key（本人以 GitHub 登入建立）存 Dev SSM SecureString `/brewline/dev/ais/api-key`（資料層 CMK、Standard、版本 1）；正向 Dev Admin 解密長度正確（不印值）；反向 Developer `--with-decryption` → `kms:Decrypt … no identity-based policy allows`（不解密看得到名稱） |
-| 待決 | Developer 許可集是否加 `cloudwatch:DescribeAlarms`（Dev 限定、只增加；運行觀察時健康檢查需要切換到 Admin） |
+| ✅ 2026-11-26 | Developer 許可集加 `AlarmsReadOnly`（`cloudwatch:DescribeAlarms`／`DescribeAlarmHistory`，台北限定，§3） |
 | ✅ 2026-11-23 | 管理帳號 Secrets Manager 的 USD 0.00003：18 個已啟用區域 secret 皆 0（含排定刪除）；費用全是 `APIRequest`（東京 3＋us-east-1 3 次），CloudTrail 顯示是 `resource-explorer-2` 的 `ListSecrets`（管理帳號有 Resource Explorer 索引，免費）→ 不需處理。附帶：Prod 台北每天 4 次 `ListSecrets` 來自 `configLambdaExecution`（FSBP `SecretsManager.*` 的 Config 定期規則），組織 11 月合計約 USD 0.00036 |
 | ✅ 2026-11-23 | us-east-1 的預設 VPC（Dev、Prod）刪除（§9） |
 | ✅ 2026-11-20 | 告警額度：免費 10 個是**全組織**共用（§5）→ ADR-030 D9 修訂（每環境 ≤ 13、告警費 ≤ USD 2／月，**不合併 DLQ**）；目前組織合計 22（Dev 11、Prod 11、管理帳號 0） |
@@ -1246,4 +1308,9 @@ GSI1（2026-11-12，訂貨 A1a，PR #13、#16）：
 - `scp-budget-lockdown` 平時必須沒有任何目標。
 - 帳號層級的查詢（例如 `lambda:GetAccountSettings`，Resource 只能是 `*`）不在 Developer 許可集內 → 用 Admin（2026-11-12 實測 `no identity-based policy allows`）。
 - Service Quotas 是**每帳號、每區域**：申請一律加 `--region ap-east-2`。狀態 `CASE_OPENED` 代表轉為人工審核的 Support 案件，到該帳號的 Support Center 查看並回覆；結案後狀態是 `CASE_CLOSED`（不會顯示 `APPROVED`），**是否核准以 `aws lambda get-account-settings` 的實際值為準**（2026-11-13 實測，隔夜完成）。
+- EventBridge Scheduler：`get-schedule`／`delete-schedule` 不加 `--group-name` 只找 `default` 群組（回 `does not exist`）→ 先 `list-schedules --name-prefix` 找群組。排程過了 `EndDate` 仍顯示 `ENABLED`，判斷是否停止要看**執行紀錄**（2026-12-03）。
+- CloudShell 是**每個帳號、每個區域**各一份：換帳號要在該帳號的主控台重開，舊分頁仍是原本的身分（2026-12-03：要給 Prod 的指令在管理帳號執行，因為回錯誤才發現；有些指令會在錯的帳號**成功**）。
+- API 回傳的時間（Security Hub `UpdatedAt`、Cost Explorer 日期、日誌時間戳）是 **UTC**；和台北時間比較前先 +8 小時。
+- Lambda 非同步呼叫失敗送到 DLQ 的訊息：`requestContext.functionArn`（哪個函數）、`condition`（`RetriesExhausted`）、`responsePayload.errorMessage`；共用 DLQ 清空前用「總數對得上＋抽樣這些欄位」確認來源，抽樣加 `--visibility-timeout 0`。
+- Cost Explorer：同一服務要依 `USAGE_TYPE` 拆開（免費用量也算在 UsageQuantity）；試用期內金額是 0，要看用量推估；最近 1–2 天資料會延遲。
 - 主控台中文翻譯對照：Trail＝線索、Sample findings＝問題清單範本、Configuration＝組態、Central configuration＝中央組態。
