@@ -1089,7 +1089,7 @@ GSI1（2026-11-12，訂貨 A1a，PR #13、#16）：
   - `shipment-dlq` 95 則＝上次清空（11-27 08:14Z）後的 spike 失敗 95 次；抽樣 8 個 requestId 全部是 `brewline-dev-ais-spike-sampler`／`RetriesExhausted`／`no AIS messages` → Dev Admin `purge-queue` → 0；反向 Developer `purge-queue` → `AccessDenied`。
   - 本 PR 移除 stack、取樣函數、測試、驗證腳本與 `ws` 套件（`app.ts`、`config.ts`、`deploy.yml`、`services/package*.json` 回到 #90 之前的內容）；**CDK 不會刪除已從 app 移除的 stack** → Dev Admin `delete-stack`（排程、函數、角色、log group、`ais_static` 表一起刪除）。
   - Dev Admin `delete-stack` → `DELETE_COMPLETE`；驗證 stack、排程（`list-schedules` 0）、函數、`ais_static` 表皆 not found；反向 `brewline-dev-shipment` 狀態不變、`positions` 表仍在、`shipment-dlq` 0。
-  - API key（S2＝A）：刪除 SSM `/brewline/dev/ais/api-key`（手動建立，不在 stack 內）→ `ParameterNotFound`；aisstream 網站上的 key 由本人刪除（§13）。
+  - API key（S2＝A）：刪除 SSM `/brewline/dev/ais/api-key`（手動建立，不在 stack 內）→ `ParameterNotFound`；aisstream 網站上的 key 已由本人刪除（2026-12-03）。
   - 資料：`raw/positions/source=ais/`、`raw/ais-static/` 由 Dev raw 生命週期 30 天刪除（最後一批約 2027-01-02，D2）；`positions` 表 projection 與偵測器 schema 的 `ais` 值保留到資料刪除後。程式保留在 git 歷史（`0a80981`）。
 
 教訓（P2b-spike）：
@@ -1266,8 +1266,7 @@ GSI1（2026-11-12，訂貨 A1a，PR #13、#16）：
 | ✅ 2026-11-25 | P2b Dev 運行觀察：第一筆訂艙、位置檔、`DEPA`、`ARRI` 與 V2–V8 全部通過（§10.22） |
 | 2026-12-06 前後 | P2b Prod 觀察（P1）：第一筆訂艙 11-29 08:05、第一個 `DEPA` 12-06 約 12:20、第一個 `ARRI` 12-25 約 06:20（Prod Admin，只讀；§10.22） |
 | 待決 | 轉運／經停（ADR-032 補充 E8，P2b 只做直航）；庫存與到港連動（E2，目前補貨不看到港） |
-| ✅ 2026-12-03 | P2b-spike 結束：7 天統計、結論不採用（S1）、`shipment-dlq` 95 則確認來源後清空、stack 與 API key 移除（S2，§10.22） |
-| 待確認 | aisstream 網站上的 API key 由本人刪除（SSM 參數已刪，§10.22） |
+| ✅ 2026-12-03 | P2b-spike 結束：7 天統計、結論不採用（S1）、`shipment-dlq` 95 則確認來源後清空、stack 刪除、API key 撤銷（SSM 參數＋aisstream 網站，S2，§10.22） |
 | 2026-12-04 | Security 帳號 CSPM 的 16 筆 ACTIVE finding 封存為 0（`UpdatedAt` 不再更新就不影響費用，§9） |
 | 2026-12-05 後 | Cost Explorer：Security 帳號 `ComplianceCheck` 12-04 起為 0；Prod 約 70 次／天（§9） |
 | 2026-12-10 後 | GuardDuty 試用結束後第一週的實際費用 ≈ 預估（約 USD 0.75／月，§7） |
