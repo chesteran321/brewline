@@ -1,5 +1,6 @@
 import { App } from 'aws-cdk-lib';
 import { Annotations, Match, Template } from 'aws-cdk-lib/assertions';
+import { EDGE_ATTRIBUTES } from '../../../services/shipment/src/edge-attributes';
 import { ENVIRONMENTS, TraceSettings } from '../lib/config';
 import { TraceStack } from '../lib/stacks/trace-stack';
 
@@ -96,21 +97,35 @@ describe.each(['dev', 'prod'] as const)('TraceStack (%s)', (envName) => {
     }
   });
 
-  test('projector: rule on roast events, GetItem on ROAST#/LOT#/PRODUCT# only, PutObject only under v1/, Scan denied', () => {
+  test('projector: rule on roast events, GetItem on ROAST#/LOT#/PRODUCT#/SHIP# only, edge-only Query on LOT#, PutObject only under v1/, Scan denied', () => {
     t.hasResourceProperties('AWS::Events::Rule', {
       Name: `brewline-${envName}-trace-project`,
       EventPattern: { source: ['brewline.traceability'], 'detail-type': ['RoastBatchRoasted', 'RoastBatchRecalled'] },
     });
     const st = statements(t);
-    expect(st.find((s) => s.Sid === 'ReadRoastLotProduct')).toMatchObject({
+    expect(st.find((s) => s.Sid === 'ReadTraceItems')).toMatchObject({
       Action: 'dynamodb:GetItem',
-      Condition: { 'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['ROAST#*', 'LOT#*', 'PRODUCT#*'] } },
+      Condition: { 'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['ROAST#*', 'LOT#*', 'PRODUCT#*', 'SHIP#*'] } },
     });
+    // P2c（F8）：Query 只限 LOT#、必須指定欄位、只能取邊的欄位；資源是表本身（沒有索引）
+    // Query: LOT# only, SPECIFIC_ATTRIBUTES required, edge attributes only; the table itself, no index.
+    const q = st.find((s) => s.Sid === 'QueryLotShipmentEdges')!;
+    expect(q).toMatchObject({
+      Effect: 'Allow',
+      Action: 'dynamodb:Query',
+      Condition: {
+        'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['LOT#*'] },
+        StringEquals: { 'dynamodb:Select': 'SPECIFIC_ATTRIBUTES' },
+        'ForAllValues:StringEquals': { 'dynamodb:Attributes': [...EDGE_ATTRIBUTES] },
+      },
+    });
+    expect(JSON.stringify(q.Resource)).not.toContain('/index');
+    expect(st.filter((s) => ([] as string[]).concat(s.Action).includes('dynamodb:Query'))).toHaveLength(1);
     expect(st.find((s) => s.Sid === 'DenyScan')).toMatchObject({ Effect: 'Deny', Action: 'dynamodb:Scan' });
     expect(JSON.stringify(st.find((s) => s.Sid === 'WriteProjections')!.Resource)).toContain('/v1/*');
-    // 反向：沒有任何角色能刪除物件、列出 bucket、寫資料表或查詢（只有 GetItem）/ Negative.
+    // 反向：沒有任何角色能刪除物件、列出 bucket、寫資料表、批次讀取（Query 只有上面那一條）/ Negative.
     const actions = st.flatMap((s) => ([] as string[]).concat(s.Action));
-    for (const bad of ['s3:DeleteObject', 's3:ListBucket', 's3:*', 'dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:Query', 'dynamodb:BatchGetItem']) {
+    for (const bad of ['s3:DeleteObject', 's3:ListBucket', 's3:*', 'dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:DeleteItem', 'dynamodb:BatchWriteItem', 'dynamodb:TransactWriteItems', 'dynamodb:BatchGetItem', 'dynamodb:*']) {
       expect(actions).not.toContain(bad);
     }
   });
