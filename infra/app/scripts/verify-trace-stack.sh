@@ -3,6 +3,9 @@
 # 以及從網際網路實際存取（正向：頁面 200、安全標頭；反向：亂數 token 404、HTTP 轉 HTTPS、直連 S3 被拒、TLS 1.1 被拒）。
 # Post-deploy verification of the public trace page, including real HTTP checks from the internet.
 #
+# P2c：投影函數角色的政策模擬（F8）、schema 2 的白名單（voyage、attributions）與海運識別碼檢查。
+# P2c adds the projector-role policy simulation and the schema-2 allow-list.
+#
 # 以 lookup role（ReadOnlyAccess）執行：只讀，不寫任何東西 / Runs as the read-only lookup role.
 # 用法 Usage: scripts/verify-trace-stack.sh <dev|prod> <outputs.json>
 set -euo pipefail
@@ -92,6 +95,34 @@ check "Direct S3 access denied" "$(code "https://${bucket}.s3.${region}.amazonaw
 tls11=$(curl -s -o /dev/null --max-time 15 --tlsv1.1 --tls-max 1.1 "$base/" && echo accepted || echo rejected)
 check "TLS 1.1 handshake" "$tls11" "rejected"
 
+# --- 投影函數角色：政策模擬（P2c，F8；只算身分政策）/ Projector role: policy simulation ---
+# Query 只能查 LOT#、必須 Select = SPECIFIC_ATTRIBUTES、只能取邊的欄位（清單＝services/shipment/src/edge-attributes.ts）。
+# The Query is limited to LOT#, SPECIFIC_ATTRIBUTES and the edge attributes (same list as edge-attributes.ts).
+table_arn=$(aws ssm get-parameter --name "/brewline/${env_name}/data/table-arn" --region "$region" --query Parameter.Value --output text)
+projector_role=$(aws lambda get-function-configuration --function-name "$(out "$stack" ProjectorFunctionName)" --region "$region" --query Role --output text)
+sim() {  # sim <action> <resource> [context-entries...]
+  local a=$1 res=$2; shift 2
+  aws iam simulate-principal-policy --policy-source-arn "$projector_role" --action-names "$a" --resource-arns "$res" "$@" \
+    --query 'EvaluationResults[0].EvalDecision' --output text
+}
+lk() { echo "ContextKeyName=dynamodb:LeadingKeys,ContextKeyValues=$1,ContextKeyType=stringList"; }
+sel() { echo "ContextKeyName=dynamodb:Select,ContextKeyValues=$1,ContextKeyType=string"; }
+attrs() { echo "ContextKeyName=dynamodb:Attributes,ContextKeyValues=$1,ContextKeyType=stringList"; }
+edge_attrs='pk,sk,entity,shipment_id,planned_departure,pol,pod,status,synthetic'
+check "Projector Query LOT# edge attributes"           "$(sim dynamodb:Query "$table_arn" --context-entries "$(lk 'LOT#L-2026-001')" "$(sel SPECIFIC_ATTRIBUTES)" "$(attrs "$edge_attrs")")" "allowed"
+check "Projector GetItem SHIP# (META, TRACK)"          "$(sim dynamodb:GetItem "$table_arn" --context-entries "$(lk 'SHIP#sh_x')")" "allowed"
+check "Projector GetItem ROAST#"                       "$(sim dynamodb:GetItem "$table_arn" --context-entries "$(lk 'ROAST#r_x')")" "allowed"
+check "Query without Select/attributes (neg)"          "$(sim dynamodb:Query "$table_arn" --context-entries "$(lk 'LOT#L-2026-001')")" "implicitDeny"
+check "Query Select ALL_ATTRIBUTES (neg)"              "$(sim dynamodb:Query "$table_arn" --context-entries "$(lk 'LOT#L-2026-001')" "$(sel ALL_ATTRIBUTES)")" "implicitDeny"
+check "Query booking reference attribute (neg)"        "$(sim dynamodb:Query "$table_arn" --context-entries "$(lk 'LOT#L-2026-001')" "$(sel SPECIFIC_ATTRIBUTES)" "$(attrs "pk,sk,carrier_booking_reference")")" "implicitDeny"
+check "Query SHIP# (neg)"                              "$(sim dynamodb:Query "$table_arn" --context-entries "$(lk 'SHIP#sh_x')" "$(sel SPECIFIC_ATTRIBUTES)" "$(attrs "$edge_attrs")")" "implicitDeny"
+check "Query TENANT# (neg)"                            "$(sim dynamodb:Query "$table_arn" --context-entries "$(lk 'TENANT#t_x')" "$(sel SPECIFIC_ATTRIBUTES)" "$(attrs "pk,sk")")" "implicitDeny"
+check "Query an index (neg)"                           "$(sim dynamodb:Query "${table_arn}/index/gsi1" --context-entries "$(lk 'LOT#L-2026-001')" "$(sel SPECIFIC_ATTRIBUTES)" "$(attrs "$edge_attrs")")" "implicitDeny"
+check "GetItem TENANT# (neg)"                          "$(sim dynamodb:GetItem "$table_arn" --context-entries "$(lk 'TENANT#t_x')")" "implicitDeny"
+check "PutItem SHIP# (neg)"                            "$(sim dynamodb:PutItem "$table_arn" --context-entries "$(lk 'SHIP#sh_x')")" "implicitDeny"
+check "UpdateItem LOT# (neg)"                          "$(sim dynamodb:UpdateItem "$table_arn" --context-entries "$(lk 'LOT#L-2026-001')")" "implicitDeny"
+check "Scan (explicit deny)"                           "$(sim dynamodb:Scan "$table_arn")" "explicitDeny"
+
 # --- 投影（Dev smoke test 會產生）：允許的欄位剛好是白名單 / Projection fields are exactly the allow-list ---
 # 不印出 token（token 就是公開頁的網址）/ Never print the token.
 # 不用 `--max-items N --output text`：物件超過 N 個時 CLI 會多印一行分頁 token，鍵名被污染 → curl exit 3（URL 格式錯誤）。
@@ -105,11 +136,36 @@ if [[ -n "$key" && ( "$key" == *$'\n'* || "$key" != v1/*.json ) ]]; then
 elif [[ -n "$key" ]]; then
   body=$(curl -s --max-time 15 "$base/$key")
   check "Projection via CloudFront" "$(code "$base/$key")" "200"
-  check "Projection top-level keys (recall optional)" "$(jq -c 'keys - ["recall"]' <<<"$body")" '["demo","generated_at","lot","product","roast","schema"]'
+  schema=$(jq -r '.schema // "missing"' <<<"$body")
+  echo "ℹ️  Latest projection schema = $schema"
+  case "$schema" in
+    1) check "Projection top-level keys (schema 1, recall optional)" "$(jq -c 'keys - ["recall"]' <<<"$body")" '["demo","generated_at","lot","product","roast","schema"]' ;;
+    2)
+      # P2c：voyage 三種形狀（sea／domestic／none）；attributions 只在 sea 時有 2 筆 / Voyage shapes and attributions.
+      check "Projection top-level keys (schema 2, recall optional)" "$(jq -c 'keys - ["recall"]' <<<"$body")" '["attributions","demo","generated_at","lot","product","roast","schema","voyage"]'
+      kind=$(jq -r '.voyage.kind' <<<"$body")
+      echo "ℹ️  Latest projection voyage.kind = $kind"
+      case "$kind" in
+        sea)
+          check "Voyage keys (sea)" "$(jq -c '.voyage | keys' <<<"$body")" '["arrived_on","demo","departed_on","kind","pod","pol","track","vessel_name"]'
+          check "Voyage ports keys" "$(jq -c '[.voyage.pol, .voyage.pod] | map(keys) | unique' <<<"$body")" '[["code","country","name"]]'
+          check "Voyage demo = true" "$(jq -r '.voyage.demo' <<<"$body")" "true"
+          check "Voyage dates are YYYY-MM-DD, arrival before roast date" "$(jq -r '[.voyage.departed_on, .voyage.arrived_on] | all(test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")) and (.[0] <= .[1])' <<<"$body")$(jq -r 'if .voyage.arrived_on < .roast.roast_date then "" else " (arrived_on >= roast_date)" end' <<<"$body")" "true"
+          check "Track ≤ 100 [lon,lat] pairs, 2 decimals, no time" "$(jq -r '.voyage.track | (length <= 100) and all(length == 2 and all(type == "number" and (((. * 100) - (. * 100 | round)) | fabs) < 0.000001))' <<<"$body")" "true"
+          check "Attributions (sea)" "$(jq -c '[.attributions[].source]' <<<"$body")" '["UN/LOCODE","World Port Index (Pub. 150)"]' ;;
+        domestic|none)
+          check "Voyage keys ($kind)" "$(jq -c '.voyage | keys' <<<"$body")" '["kind"]'
+          check "Attributions empty ($kind)" "$(jq -c '.attributions' <<<"$body")" '[]' ;;
+        *) check "Voyage kind" "$kind" "sea|domestic|none" ;;
+      esac ;;
+    *) check "Projection schema" "$schema" "1 or 2" ;;
+  esac
   check "Projection product keys" "$(jq -c '.product | keys - ["name_zh"]' <<<"$body")" '["name"]'
   check "Projection roast keys" "$(jq -c '.roast | keys' <<<"$body")" '["roast_date","roast_level"]'
   check "Projection lot keys" "$(jq -c '.lot | keys' <<<"$body")" '["altitude_m","cup_score","harvest","origin_country","process","producer_display_name","region","variety"]'
   check "Projection has no tenant/order/e-mail" "$(grep -ciE 'tenant|order|@|t_[0-9A-Z]{26}|o_[0-9A-Z]{26}' <<<"$body" || true)" "0"
+  # P2c：海運識別碼一律不公開（貨運 ID、訂艙號、貨櫃號、船 ID）/ Shipment identifiers never appear.
+  check "Projection has no shipment identifiers" "$(grep -cE 'sh_[0-9A-Z]{26}|BLDEMO|DMQU|XBWU|SIMV-' <<<"$body" || true)" "0"
 else
   echo "⏭  No projection yet (S2d's simulated roastery or the Dev smoke test will create one)"
 fi
