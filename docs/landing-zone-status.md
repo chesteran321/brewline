@@ -1,6 +1,6 @@
 # Landing Zone 實際狀態 / Landing Zone As-Built Status
 
-> 狀態 Status：**P0、P1 完成；P2a 資料湖基礎、P2a-2 訂單事件、P2b 海運追蹤（訂艙、模擬航程、航程偵測）、P2b-spike aisstream（結論：不採用）完成**——CI/CD、共用資料基礎、訂貨模組 A1–A4、模擬器 S1、溯源 S2a–S2d、資料湖基礎 P2a 與訂單事件 P2a-2（§10.21）、海運追蹤 P2b-1／P2b-2（§10.22，ADR-032 補充 E1–E12；Dev 運行觀察 11-23～25 完成）、P2b-spike（§10.22，Dev 7 天，2026-12-03 結束並刪除）；FSBP 100%；ADR-008 定案（2026-12-03，§7–§9）；下一步 **P2c 公開頁旅程**（TRC-F-004）→ P2d IFTSTA，之後採購分析 / P0, P1, P2a, P2a-2, P2b and the P2b-spike complete (aisstream not adopted); ADR-008 accepted; next: P2c
+> 狀態 Status：**P0、P1 完成；P2a 資料湖基礎、P2a-2 訂單事件、P2b 海運追蹤（訂艙、模擬航程、航程偵測）、P2b-spike aisstream（結論：不採用）、P2c 公開頁海運旅程完成**——CI/CD、共用資料基礎、訂貨模組 A1–A4、模擬器 S1、溯源 S2a–S2d、資料湖基礎 P2a 與訂單事件 P2a-2（§10.21）、海運追蹤 P2b-1／P2b-2（§10.22，ADR-032 補充 E1–E12；Dev 運行觀察 11-23～25 完成）、P2b-spike（§10.22，Dev 7 天，2026-12-03 結束並刪除）；FSBP 100%；ADR-008 定案（2026-12-03，§7–§9）、P2c 公開頁海運旅程（§10.23，TRC-F-004，2026-12-05）；下一步 **P2d IFTSTA**，之後採購分析 / P0, P1, P2a, P2a-2, P2b, the P2b-spike (aisstream not adopted) and P2c complete; ADR-008 accepted; next: P2d
 > 作者 Author：Chester Huang
 > **優先順序 Precedence：本文件記錄實際建置結果。與 `docs/00`–`docs/14`（v0.1 初稿）衝突時，以本文件為準。**
 > This document records what was actually built. Where it conflicts with the v0.1 drafts in `docs/00`–`docs/14`, this document wins.
@@ -1116,6 +1116,41 @@ GSI1（2026-11-12，訂貨 A1a，PR #13、#16）：
 - （2026-11-23）反向測試先確認**執行者**：第一次 SSM 解密反向測試在 Admin 分頁執行 → 解密成功、`grep` 過濾後沒有輸出，看起來像「沒被拒」。之後一律檢查角色（`AWSReservedSSO_Developer_`）並讓任何結果都看得見。
 - （2026-11-25）**#88 合併後 Prod 驗證失敗（系統正常）**：`verify-trace-stack.sh` 取最新投影用 `--max-items 50 --output text`；Prod 的投影（模擬烘焙廠每天數批）超過 50 個後，CLI 多印一行分頁 token → 鍵名含換行 → `curl` exit 3（URL 格式錯誤）→ `set -e` 中止，之後 Prod 的 lake、shipment 驗證被跳過。與 #81 同一類（`--output text` 加分頁）。修正：`--output json`＋`jq` 取最新鍵；鍵名不是單一個 `v1/*.json` 時判為 ❌，不默默略過。Dev 每天只有 2–6 筆模擬訂單、批次少，所以只有 Prod 先超過 50 個——**會隨時間累積的資料，驗證腳本要用「數量很多」的情況測過**。
 
+### 10.23 溯源 P2c：公開頁的海運旅程 / Traceability P2c: Ocean Journey on the Public Page（P2，2026-12-04，ADR-031 補充、ADR-032 補充 F1–F9，PR #103）
+
+P2c 是 P2b 海運資料的**只讀消費者**：投影函數多讀貨運資料，把白名單的 `voyage` 與 `attributions` 加進公開頁的投影（schema 1 → 2）；只改 trace stack，不改偵測器、訂艙 API、模擬器、`Vessel*` 事件。
+
+| 項目 | Dev | Prod |
+|---|---|---|
+| 挑選規則（F1、F6） | 同一個 lot、`ARRIVED`、**`ata` 早於烘焙日 00:00（Asia/Taipei）**、`synthetic` 與烘焙批次一致 → 取 `ata` 最晚的一筆（同 `ata` 以 `shipment_id` 決定）；純函數 `services/traceability/src/voyage.ts` | 同左 |
+| 讀取（`voyage-repo.ts`） | Query `LOT#<lot>`、`sk BETWEEN 'SHIP#' AND 'SHIP#<切點>'`、新到舊、`Limit 10`、強一致、**`Select = SPECIFIC_ATTRIBUTES`＋只投影邊的欄位** → 最多 3 筆 ARRIVED 邊讀 `SHIP#…/META`（強一致）→ 入選者讀 `TRACK`；邊是 ARRIVED 但 META 讀不到 → 丟錯（重試 → 投影 DLQ） | 同左 |
+| `voyage`（F2、F3、F5） | 三種形狀：`sea`＝`demo: true`、`pol`／`pod` 各 `{code, name, country}`、`vessel_name`、`departed_on`／`arrived_on`（台北日期）、`track` ≤ 100 點 `[lon, lat]`（Douglas–Peucker、小數 2 位、無時間、跨 180° 經線時經度連續化 → 可能超出 ±180）；`domestic`＝不在 `lot-routes.json`（L-2026-008）；`none`＝有航線但沒有合格貨運。不顯示在途／ETA | 同左 |
+| `attributions`（G3） | `sea` 時 UN/LOCODE（UNECE）、World Port Index（NGA，public domain）；其他 `[]` | 同左 |
+| 一定不出現 | `shipment_id`、訂艙號（`BLDEMO`）、貨櫃號（`DMQU`）、`vessel_id`（`SIMV-`）、航次號、計畫日、ETA、原始 `atd`／`ata`、`tracking`、租戶、訂單 | 同左 |
+| 觸發（F4） | 不變：`RoastBatchRoasted`／`RoastBatchRecalled`；**不訂閱 `Vessel*`**（F1 之後入選的貨運在烘焙前就固定） | 同左 |
+| 投影角色 IAM（F8） | GetItem `LeadingKeys` 加 `SHIP#*`（Sid `ReadRoastLotProduct` → `ReadTraceItems`）；新 Sid `QueryLotShipmentEdges`：`LeadingKeys LOT#*`＋`StringEquals dynamodb:Select = SPECIFIC_ATTRIBUTES`＋`ForAllValues:StringEquals dynamodb:Attributes` ＝ `EDGE_ATTRIBUTES`（`services/shipment/src/edge-attributes.ts`，CDK 共用）、資源只有表（沒有索引）；DynamoDB 沒有任何寫入；Scan 仍 Deny | 同左 |
+| 靜態頁 | 「海運」區塊：港口、船名、日期、同源 SVG 航跡（`createElementNS`，兩端港口代碼，D11）、「航程為模擬資料」、資料來源；`domestic`「國產，無海運」、`none`「海運紀錄尚未提供」；schema 1 隱藏區塊（F7）；中英文；CSP 不變 | 同左 |
+| 告警／費用 | 不新增（每環境 12、組織 24）；每次投影多 1 次 Query＋≤ 4 次 GetItem → 約 USD 0 | 同左 |
+
+- 決策紀錄：範圍、G1–G6（文件不符）、F1–F9（設計）於 2026-11-27 定案（Project `docs/session-notes/2026-11-27-p2c-implementation-spec.md`）。G1：烘焙批次與貨運是**推定對應**（沒有倉庫入庫實體、不在烘焙批次記錄 `shipment_id`）；G4：staff 依船次追溯（TRC-F-006）不在 P2c；G5：Dev ×24 的開航／抵達日照實顯示（可能同一天）。
+- 與規格不同（2026-12-04 同意）：經度連續化在投影時做（可測試）；航跡少於 2 點不畫 SVG（白名單沒有港口座標）；Query 明確帶 `Select`；SVG 加港口代碼標籤；靜態頁測試只放行完全相同的 SVG 命名空間字串。
+- 舊投影（F7）：schema 1 不回補；之後召回或手動重送事件時會重投影成 schema 2。
+
+已驗證（2026-12-04～05，merge `54bc083`，Deploy run `47363405653`）：
+- 單元測試 services 548（+37）、infra 282；synth Dev／Prod exit 0、cdk-nag 0；範本比對（asset 雜湊正規化）只有 trace stack 的投影函數、投影角色政策、`Site` 改變。反向：拿掉 `Select` 條件 → CDK 測試失敗；白名單檢查對塞入 `vessel_id`／3 位小數／晚於烘焙日的投影報 4 個 ❌（離線以真實投影執行 jq）。
+- CI：Dev、Prod 0 ❌；`verify-trace-stack.sh` 新增投影角色政策模擬 13 項：正向 Query `LOT#`（Select＋邊欄位）、GetItem `SHIP#`／`ROAST#` `allowed`；反向不帶 Select、`ALL_ATTRIBUTES`、要求訂艙號欄位、Query `SHIP#`／`TENANT#`／索引、GetItem `TENANT#`、PutItem `SHIP#`、UpdateItem `LOT#` `implicitDeny`，Scan `explicitDeny`；投影白名單依 schema 1／2 與 `kind` 判定、海運識別碼 0。部署當下最新投影仍是 schema 1（見教訓）。
+- **M0**（Dev Developer）：投影 DLQ 0／0；部署後的 2 筆 `Projection published`（23:22:51、23:22:58）早於投影函數更新（23:24:31）、沒有 `voyage` 欄位 → 是舊版函數。
+- **M1／M2**（Dev Admin，L-2026-001、烘焙日 12-04 的模擬批次）：重投影前 `schema 1`；Admin `put-events` `RoastBatchRoasted` 兩次（`FailedEntryCount 0`）→ `schema 2`、`sea`、DJJIB → TWKEL、`Demo Curlew`、`departed_on`／`arrived_on` `2026-12-02`（Dev ×24）、航跡 30 點、`attributions` 2 筆；兩次結果**除了 `generated_at` 完全相同**（冪等）；識別碼 `grep` 0。對照：L-2026-001 的 8 筆 ARRIVED 中，切點（`2026-12-03T16:00:00Z`）前最晚的是 `2026-12-02T13:00:00Z` Demo Curlew（＝投影）；**`2026-12-03T19:00:00Z` Demo Tern（台北 12-04 03:00，烘焙當天凌晨）被排除**＝天然的反向案例。這是新 Query 權限第一次被真正呼叫。
+- **M3**（瀏覽器）：海運區塊、模擬資料提示、港口、日期、SVG（兩端 DJJIB／TWKEL）、資料來源正常。
+- **Prod**（2026-12-05 09:05 起，Prod Admin 只讀）：投影 DLQ 0／0；`Projection published` 的 `voyage`：`none` 11、`domestic` 1（L-2026-008）；沒有舊版、沒有 `sea`（Prod 第一個 `ARRI` 預計 12-25）→ `sea`／`domestic`／`none` 三種形狀都已在真實環境出現。第一個 Prod `sea` 頁面待 12-26 以後確認（§13）。
+
+教訓（P2c）：
+- **部署時的 smoke test 由舊版投影函數處理**：smoke test 在 api stack（部署順序在 trace 之前），它的烘焙事件在投影函數更新前就被處理完 → 部署驗證看到的最新投影仍是舊版，新的讀取權限在部署時**沒有被呼叫**。政策模擬只能證明「帶這些條件鍵就允許」；SDK 實際送出的 `Select`／`Attributes` 要靠手動重送事件（M2）驗證。判斷日誌屬於哪個版本：用時間戳對照 CloudFormation `UPDATE_COMPLETE`，或用新版才有的日誌欄位（`voyage`）。
+- **`ForAllValues` 對空集合為 true**：只寫 `ForAllValues:StringEquals dynamodb:Attributes` 時，不帶 `ProjectionExpression` 的 Query 也會通過 → 一定要加 `StringEquals dynamodb:Select = SPECIFIC_ATTRIBUTES`，程式也明確送出 `Select`；CDK 測試在拿掉條件時會失敗（已驗證）。
+- **CloudShell 的時區是 UTC**：`date`、`strflocaltime` 印 UTC；要台北時間加 `TZ=Asia/Taipei`。
+- **`aws s3 cp` 的 `download:` 行會印出物件鍵**：公開頁的物件鍵就是 QR token → 驗證時加 `--quiet`，或直接 `s3 cp … -` 輸出到 stdout。
+- 冪等比對讀 S3（來源），使用者看到什麼才讀 CloudFront（`max-age=300` 會讓重投影後 5 分鐘內讀到舊版）。
+
 ## 11. 新增與修訂的決策 / New & Revised ADRs
 
 | ADR | 標題 | 狀態 | 決策摘要 |
@@ -1139,8 +1174,8 @@ GSI1（2026-11-12，訂貨 A1a，PR #13、#16）：
 | ADR-028 | 未確認訂單的逾時取消（Step Functions） | Accepted（2026-11-13） | OrderCreated → Standard 工作流等待（Dev 10 分／Prod 48 小時）→ 仍是 CREATED 就取消並釋放；冪等靠條件寫入（§10.11） |
 | ADR-027 | 訂單狀態機與 staff 端點 | Accepted（2026-11-13） | 狀態以 DynamoDB 為準；一個交易＝訂單（樂觀鎖：原狀態）＋庫存；staff 函數不扮演租戶角色、無 Put／Delete（§10.9） |
 | ADR-026 | 事件層：Streams → Lambda → EventBridge | Accepted（2026-11-13） | 台北沒有 Pipes／Archive；自訂 bus、白名單 detail、`event_id` 去重、Logs 規則留存、DLQ SSE-SQS（§10.10） |
-| ADR-031 | 溯源（docs/04）範圍與設計（S2 決策 D1–D9） | Accepted（2026-11-18） | D1 S2＝生豆批次（8 個種子）＋烘焙批次＋QR＋公開頁＋staff 追溯＋召回＋模擬烘焙廠；航程（SHP）、天氣（PRC）、換批、召回寄信延後。D2 公開頁＝S3 預先產生的白名單 JSON 投影（事件觸發），讀取路徑沒有 Lambda／API／DynamoDB。D3 CloudFront 統一費率 **Free 方案**（WAF＋IP 速率限制＋DDoS，`AWS::PricingPlanManager::Subscription`）；快取用 `Cache-Control: max-age=300`；不合格時退回 pay-as-you-go 不掛 WAF。D4 us-east-1 `edge`（ACM、CLOUDFRONT web ACL）→ config → 台北 `trace`（bucket、OAC、distribution、方案訂閱）；describe-type 實測台北可建 Distribution／Subscription、不能建 ACM。D5 鄰接清單，不加 GSI2。D6 `brewline/roastery` scope＋`simulator-roastery` 群組，伺服器端 synthetic 保護。D7 補貨（樂觀鎖）。D8 模擬操作員節奏（同一輪確認 90%、16:05 排烘、隔天烘焙／出貨、2 天後完成）。D9 QR 128-bit、召回 admin only（§10.17）。**2026-11-20 全部實作完成**（S2a–S2d，§10.17–§10.20） |
-| ADR-032 | P2 資料設計（D1–D12）與資料湖基礎 | Accepted（2026-11-20；P2a、P2a-2、P2b 已實作；P2b-spike 2026-12-03 結束） | D1 公開頁海運旅程用模擬航程（真實港口、虛構船名與貨櫃號、`demo`）；D2 aisstream 只在 Dev spike 7 天、不進 Prod；D3 raw → curated 用 Athena UNLOAD（Step Functions Standard，先清分區）；D4 Glue 由 CDK 定義、partition projection、不用 crawler、不開 Lake Formation；D5 SSE-KMS 沿用資料層 CMK＋Bucket Key；D6 訂單事件經 Firehose 進 `raw/events/`；D7 專用 workgroup（強制設定、Prod 1 GB／Dev 100 MB）；**D8（修訂）每模組一個 DLQ＋告警**（lake／shipment／procurement）；D9 aisstream spike 每 30 分、256 MB、120 秒；D10 儀表板預先計算；D11 溯源頁航跡同源 SVG；D12 EDI（IFTSTA）依 UNECE 公開目錄自行設計。另：Glue 目錄不加密（帳號層級單例）；bucket policy 用 `Null`＋`StringNotEquals`；`describe-type` 判讀規則（§2）。P2a-2：input transformer 結尾 `\n`（Dev 實測通過）、只收兩種訂單事件、不新增告警、Bucket Key 的 KMS 加密內容＝bucket ARN。**P2b 補充 E1–E12（2026-11-21，已實作）**：港口依批次補為 10 個（TW 沒有海運）、只做直航、每批次 28 天一櫃、訂艙走公開 API、位置寫 `raw/positions/source=sim/`、同一個 run 函數＋30 分排程、S3 → EventBridge（L1）、Streams 發布 `Vessel*`、DCSA T&T 2.2.0 只做 `DEPA`／`ARRI`、Dev ×24、虛構識別碼（`DMQU`）、ETA、不回補。**P2b-spike 結論（2026-12-03）**：不採用 aisstream（7 天：執行成功率 69%、連線 30%、握手中位數 24 秒；6 個出口港只有 PABLB 有資料，TWKHH 0）；stack 刪除、key 撤銷，資料由 30 天生命週期刪除；ADR-007 由 D1／D2 取代。詳見 docs/14（§10.21、§10.22） |
+| ADR-031 | 溯源（docs/04）範圍與設計（S2 決策 D1–D9） | Accepted（2026-11-18） | D1 S2＝生豆批次（8 個種子）＋烘焙批次＋QR＋公開頁＋staff 追溯＋召回＋模擬烘焙廠；航程（SHP）、天氣（PRC）、換批、召回寄信延後。D2 公開頁＝S3 預先產生的白名單 JSON 投影（事件觸發），讀取路徑沒有 Lambda／API／DynamoDB。D3 CloudFront 統一費率 **Free 方案**（WAF＋IP 速率限制＋DDoS，`AWS::PricingPlanManager::Subscription`）；快取用 `Cache-Control: max-age=300`；不合格時退回 pay-as-you-go 不掛 WAF。D4 us-east-1 `edge`（ACM、CLOUDFRONT web ACL）→ config → 台北 `trace`（bucket、OAC、distribution、方案訂閱）；describe-type 實測台北可建 Distribution／Subscription、不能建 ACM。D5 鄰接清單，不加 GSI2。D6 `brewline/roastery` scope＋`simulator-roastery` 群組，伺服器端 synthetic 保護。D7 補貨（樂觀鎖）。D8 模擬操作員節奏（同一輪確認 90%、16:05 排烘、隔天烘焙／出貨、2 天後完成）。D9 QR 128-bit、召回 admin only（§10.17）。**2026-11-20 全部實作完成**（S2a–S2d，§10.17–§10.20）。**TRC-F-004 海運旅程於 P2c 實作（2026-12-04，§10.23）**：投影 schema 2 加 `voyage`／`attributions`，仍只由 Roasted／Recalled 觸發 |
+| ADR-032 | P2 資料設計（D1–D12）與資料湖基礎 | Accepted（2026-11-20；P2a、P2a-2、P2b 已實作；P2b-spike 2026-12-03 結束） | D1 公開頁海運旅程用模擬航程（真實港口、虛構船名與貨櫃號、`demo`）；D2 aisstream 只在 Dev spike 7 天、不進 Prod；D3 raw → curated 用 Athena UNLOAD（Step Functions Standard，先清分區）；D4 Glue 由 CDK 定義、partition projection、不用 crawler、不開 Lake Formation；D5 SSE-KMS 沿用資料層 CMK＋Bucket Key；D6 訂單事件經 Firehose 進 `raw/events/`；D7 專用 workgroup（強制設定、Prod 1 GB／Dev 100 MB）；**D8（修訂）每模組一個 DLQ＋告警**（lake／shipment／procurement）；D9 aisstream spike 每 30 分、256 MB、120 秒；D10 儀表板預先計算；D11 溯源頁航跡同源 SVG；D12 EDI（IFTSTA）依 UNECE 公開目錄自行設計。另：Glue 目錄不加密（帳號層級單例）；bucket policy 用 `Null`＋`StringNotEquals`；`describe-type` 判讀規則（§2）。P2a-2：input transformer 結尾 `\n`（Dev 實測通過）、只收兩種訂單事件、不新增告警、Bucket Key 的 KMS 加密內容＝bucket ARN。**P2b 補充 E1–E12（2026-11-21，已實作）**：港口依批次補為 10 個（TW 沒有海運）、只做直航、每批次 28 天一櫃、訂艙走公開 API、位置寫 `raw/positions/source=sim/`、同一個 run 函數＋30 分排程、S3 → EventBridge（L1）、Streams 發布 `Vessel*`、DCSA T&T 2.2.0 只做 `DEPA`／`ARRI`、Dev ×24、虛構識別碼（`DMQU`）、ETA、不回補。**P2b-spike 結論（2026-12-03）**：不採用 aisstream（7 天：執行成功率 69%、連線 30%、握手中位數 24 秒；6 個出口港只有 PABLB 有資料，TWKHH 0）；stack 刪除、key 撤銷，資料由 30 天生命週期刪除；ADR-007 由 D1／D2 取代。**P2c 補充 F1–F9（2026-11-27 定案，2026-12-04 實作，§10.23）**：烘焙批次推定對應「`ata` 早於烘焙日 00:00（台北）的最後一個已抵達貨運」、synthetic 一致；公開欄位最小集合、航跡 ≤ 100 點；只由烘焙／召回事件觸發；`sea`／`domestic`／`none`、不顯示 ETA；航程一律 `demo`；schema 2 不回補；Query 只能取邊的欄位。詳見 docs/14（§10.21–§10.23） |
 | ADR-030 | 模擬器（docs/07）範圍與設計（S1 決策 D1–D9） | Accepted（2026-11-17） | D1 S1＝租戶＋訂單＋重複下單異常；生豆／烘焙批次 → S2（溯源），貨櫃／DCSA／IFTSTA／EDI 異常 → S3（P2）。D2 專用 `simulator` app client（`ADMIN_USER_PASSWORD_AUTH`）＋每人隨機密碼存 SSM SecureString（CMK）；pre token 限制此 client 只發 scope 給 `simulator` 群組。D3 部署時 custom resource 建 40 個使用者（先啟用 30，每月依日期啟用 1–2）；執行函數只有 `AdminInitiateAuth`。D4 Dev、Prod 都跑（Prod 每天 5–40、Dev 2–6；每筆 1–3 個商品 × 1–5 kg；跳過庫存偏低）；首次部署 `paused`。D5 S1 不推進訂單（逾時取消），S2 再設計烘焙廠操作員。D6 `synthetic: true` 由伺服器依 `cognito:groups` 標記於訂單與事件。D7 `state` 參數只在首次建立時寫入（Dev 可由 Developer 切換）、`config` 由 CDK 管理；`scp-budget-lockdown` 加 `cognito-idp:AdminInitiateAuth`。D8 台北 08:05–19:05 每小時；冪等鍵＝hash(種子, 日期, 小時, 序號)；重現性以 dry-run 計畫雜湊驗證。D9 不建自訂指標；預期失敗即函數錯誤 → `Errors` 告警；每帳號告警 ≤ 10。前置：S0（RSK-017）完成。**D9 修訂（2026-11-20）**：CloudWatch 告警免費額度 10 個是**全組織**共用（含管理帳號；Free Tier 頁 `Global-CW:AlarmMonitorUsage` 實測），每帳號 ≤ 10 的前提不成立 → 改為管控組織總數、告警費預算 ≤ USD 2／月、每環境 ≤ 13（P2 每模組一個 DLQ 告警，ADR-032 D8）；**不合併 DLQ**（§10.20） |
 
 | 風險 | 內容 | L | I | 緩解 |
@@ -1150,7 +1185,7 @@ GSI1（2026-11-12，訂貨 A1a，PR #13、#16）：
 | RSK-016 | A3 之前已預留的庫存不會自動釋放；單筆最多預留 500 kg，可能佔滿某商品 | M | M | 不開放註冊；路由限流；**A3c staff 可取消、A3d 未確認訂單自動取消並釋放（Dev 10 分／Prod 48 小時）**；剩餘：48 小時內仍可佔住庫存 |
 | RSK-017 | 自訂 bus 沒有資源政策：同帳號內有 `events:PutEvents` 的身分可偽造 `brewline.ordering` 事件（例如假的 `OrderCreated` 會啟動逾時工作流，但取消前會讀 DynamoDB，影響有限） | L | M | **已緩解（S0，2026-11-17）**：bus 資源政策 Deny 白名單以外的 `PutEvents`（§10.10）。剩餘：SSO Admin 與 CloudFormation 執行角色（可改政策）仍可發布 |
 | RSK-018 | 模擬器帳號 custom resource 有 `AdminCreateUser`／`AdminSetUserPassword`／`AdminAddUserToGroup`（IAM 無法依群組或使用者限制）：能修改此函數或其角色的身分，理論上可以重設 staff 密碼或把帳號加進 staff | L | M | 函數只由 CloudFormation provider 呼叫；修改需要 CI 部署或 Admin；Developer 只在 Dev 且不能改 Lambda／IAM；執行中的模擬器函數**只有** `AdminInitiateAuth`（S1b，政策模擬驗證）；P2b 起另有 `s3:PutObject` 只限 `raw/positions/source=sim/*`（不影響 Cognito 權限，政策模擬驗證不能寫 `source=ais/`、`raw/events/`，不能讀或刪）；`verify-simulator-stack.sh` 檢查模擬帳號不在 staff 群組 |
-| RSK-019 | 公開溯源頁若輸出錯誤欄位，可能洩漏租戶或訂單資訊 | L | M | 公開資料只來自寫入時的白名單投影（S2c，以建構而非刪減實作、單元測試搜尋內部欄位）；租戶角色讀不到 `ROAST#`／`LOT#`；公開讀取路徑沒有資料庫權限；驗收搜尋租戶 ID、Email 結果為 0 |
+| RSK-019 | 公開溯源頁若輸出錯誤欄位，可能洩漏租戶或訂單資訊 | L | M | 公開資料只來自寫入時的白名單投影（S2c，以建構而非刪減實作、單元測試搜尋內部欄位）；租戶角色讀不到 `ROAST#`／`LOT#`；公開讀取路徑沒有資料庫權限；驗收搜尋租戶 ID、Email 結果為 0；P2c（§10.23）讀取範圍擴大到 `SHIP#…/META`（含訂艙號、貨櫃號）→ `voyage` 同樣以建構產生、單元測試與 `verify-trace-stack.sh` 搜尋 `BLDEMO`／`DMQU`／`SIMV-`／`sh_` 為 0 |
 | RSK-013 | 主要區域無 Macie，無法自動偵測 S3 中的個資 | L | L | 個資只存 DynamoDB；DATA-011/012 設計層預防；資料湖 DQ 檢查加入 Email／電話格式偵測 |
 
 ---
@@ -1193,7 +1228,7 @@ GSI1（2026-11-12，訂貨 A1a，PR #13、#16）：
 | 09 §1.3 | Lite → **Essentials**；「staff 強制 TOTP」→ OPTIONAL＋偵測性檢查；威脅防護不開（需 Plus，FSBP `Cognito.1` 預期失敗） |
 | 09 §2.1 | CORS：A1 不開；前端改走 CloudFront 同網域 |
 | 09 §2.2 | Node 24（ADR-023）；保留併發 Dev 5／Prod 10（API）；CodeDeploy canary 延後 |
-| 04 | 依 ADR-031：公開頁改 S3 靜態投影（不經 API Gateway／Lambda）；WAF 來自 CloudFront Free 方案；GSI2 改鄰接清單；QR 對應不另存 `QR#`（存在批次上）；TRC-F-004／005 延後；新增 `/admin/roasts*`、`/admin/products/{id}/restock`、`GET /admin/trace?…`（取代 `/admin/trace/{type}/{id}`） |
+| 04 | 依 ADR-031：公開頁改 S3 靜態投影（不經 API Gateway／Lambda）；WAF 來自 CloudFront Free 方案；GSI2 改鄰接清單；QR 對應不另存 `QR#`（存在批次上）；TRC-F-005 延後；**TRC-F-004 由 P2c 實作（§10.23）**：§3 追溯鏈改為「生豆批次 →（推定）貨運 → 烘焙批次」，沒有倉庫入庫實體（G1）；§6 不需要 `LOT#…/SHIP#` 以外的鏈結；§8 白名單 `voyage_summary`／`attributions[]` 改為 `voyage`（`sea`／`domestic`／`none`）＋`attributions`（G3）；TRC-F-006 依船次追溯為已知缺口（目前以 `GET /admin/shipments/{id}` → `GET /admin/trace?lot=` 組合，G4）；新增 `/admin/roasts*`、`/admin/products/{id}/restock`、`GET /admin/trace?…`（取代 `/admin/trace/{type}/{id}`） |
 | 06 §4、§7 | aisstream 取樣改為每 30 分、256 MB、連線 120 秒（ADR-032 D9）；SHP-N-003 新鮮度 ≤ 35 分；公開頁旅程改用模擬航程（D1）；aisstream 只在 Dev spike（D2） |
 | 05 PRC-F-002 | raw → curated 改用 **Athena UNLOAD**（Step Functions），取代 pyarrow（ADR-032 D3） |
 | 09 §3.4 | Firehose 只用於訂單事件（ADR-032 D6）；Glue 由 CDK 定義＋partition projection，不用 crawler（D4） |
@@ -1272,7 +1307,10 @@ GSI1（2026-11-12，訂貨 A1a，PR #13、#16）：
 | 2026-12-10 後 | GuardDuty 試用結束後第一週的實際費用 ≈ 預估（約 USD 0.75／月，§7） |
 | 2027-01-02 後 | Dev lake 的 `raw/positions/source=ais/`、`raw/ais-static/` 已由生命週期刪除（§10.22）；之後評估移除 `positions` 表 projection 的 `ais` 值與偵測器 schema 的 `ais` |
 | 2027-01-05 | 月度檢視：Dev Config 費用（ADR-008 E2）、告警超出組織免費額度的費用 |
-| P2 | 下一步：P2c 公開頁旅程（TRC-F-004，D11）→ P2d IFTSTA（D12）→ 採購分析 P2e–P2f（docs/05；`procurement-dlq`）；curate 工作流（Athena UNLOAD，D3）在 P2e 第一個使用者出現時建立 |
+| ✅ 2026-12-05 | P2c 公開頁海運旅程（§10.23，PR #103）：Dev M0–M3、Prod 首日（`none` 11、`domestic` 1、DLQ 0）通過 |
+| 2026-12-26 後 | P2c Prod P3：第一個 `kind sea` 公開頁（L-2026-007，`arrived_on 2026-12-25`；Prod Admin 只讀，§10.23） |
+| jest 支援 glob 14 後 | Dependabot 警示 #9、#10（`glob`，dev-only）已 dismiss：jest 需要 `glob ^13`，修補只在 14.x → 屆時重新評估 |
+| P2 | 下一步：P2d IFTSTA（D12）→ 採購分析 P2e–P2f（docs/05；`procurement-dlq`）；curate 工作流（Athena UNLOAD，D3）在 P2e 第一個使用者出現時建立 |
 | ✅ 2026-11-23 | P2b-spike 前置：aisstream API key（本人以 GitHub 登入建立）存 Dev SSM SecureString `/brewline/dev/ais/api-key`（資料層 CMK、Standard、版本 1）；正向 Dev Admin 解密長度正確（不印值）；反向 Developer `--with-decryption` → `kms:Decrypt … no identity-based policy allows`（不解密看得到名稱） |
 | ✅ 2026-11-26 | Developer 許可集加 `AlarmsReadOnly`（`cloudwatch:DescribeAlarms`／`DescribeAlarmHistory`，台北限定，§3） |
 | ✅ 2026-11-23 | 管理帳號 Secrets Manager 的 USD 0.00003：18 個已啟用區域 secret 皆 0（含排定刪除）；費用全是 `APIRequest`（東京 3＋us-east-1 3 次），CloudTrail 顯示是 `resource-explorer-2` 的 `ListSecrets`（管理帳號有 Resource Explorer 索引，免費）→ 不需處理。附帶：Prod 台北每天 4 次 `ListSecrets` 來自 `configLambdaExecution`（FSBP `SecretsManager.*` 的 Config 定期規則），組織 11 月合計約 USD 0.00036 |

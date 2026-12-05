@@ -325,7 +325,7 @@
 
 ### ADR-031 溯源範圍與設計（S2 決策）/ Traceability Scope and Design
 
-- **狀態 Status**：Accepted（2026-11-18）；S2a–S2d 於 2026-11-20 全部實作（status §10.17–§10.20）；修正 04
+- **狀態 Status**：Accepted（2026-11-18）；S2a–S2d 於 2026-11-20 全部實作（status §10.17–§10.20）；**TRC-F-004（D1 延後項）於 P2c 實作**（2026-12-04，ADR-032 補充 F1–F9、status §10.23）；修正 04
 - **背景 Context**：docs/04 要求生豆批次 → 烘焙批次 → 訂單的雙向追溯、QR 公開頁與召回。公開頁不能洩漏租戶或訂單資訊（RSK-019），讀取路徑要能承受 token 列舉，而且要在 USD 300／年的預算內提供 WAF。
 - **決策 Decision**：
   - **D1 範圍**：S2＝生豆批次（8 個種子）＋烘焙批次＋QR＋公開頁＋staff 追溯＋召回＋模擬烘焙廠；航程（SHP，TRC-F-004）、天氣（PRC）、換批、召回寄信延後。
@@ -344,7 +344,7 @@
 
 ### ADR-032 P2 資料設計與資料湖基礎 / P2 Data Design and Data Lake Foundation
 
-- **狀態 Status**：Accepted（2026-11-20，D1–D12；D8 同日修訂）；P2a（資料湖基礎）已實作（PR #78，status §10.21）；**P2b 補充 E1–E12（2026-11-21）已實作**（PR #83–#85，status §10.22）；**P2b-spike 結論（2026-12-03）：不採用 aisstream**（status §10.22）；取代 ADR-007；修正 05 PRC-F-002、06 §4／§7、09 §3.4、12 DS-01／09／10；修訂 ADR-030 D9
+- **狀態 Status**：Accepted（2026-11-20，D1–D12；D8 同日修訂）；P2a（資料湖基礎）已實作（PR #78，status §10.21）；**P2b 補充 E1–E12（2026-11-21）已實作**（PR #83–#85，status §10.22）；**P2b-spike 結論（2026-12-03）：不採用 aisstream**（status §10.22）；**P2c 補充 F1–F9（2026-11-27 定案）已實作**（PR #103，status §10.23）；取代 ADR-007；修正 05 PRC-F-002、06 §4／§7、09 §3.4、12 DS-01／09／10；修訂 ADR-030 D9
 - **背景 Context**：P2 涵蓋資料湖、海運追蹤（06，含 TRC-F-004）與採購分析（05）。查證結果（2026-11-19～20）：aisstream.io **沒有正式使用條款**（官方 2023 年 GitHub 留言表示目前無使用限制、無 SLA），只有岸基 AIS，5 個出口港中 4 個在非洲／南美弱覆蓋區；World Port Index 為公有領域；UN/LOCODE 授權不明確。台北 `describe-type` 對 `AWS::Glue::Database`／`Table` 回 `NON_PROVISIONABLE`，但測試 stack 實際 `CREATE_COMPLETE`（status §2）。免費額度（含 CloudWatch 告警 10 個）是**組織層級**（status §5）。
 - **決策 Decision**：
   - **D1 公開頁海運旅程用模擬航程**：真實港口（UN/LOCODE＋WPI 座標）、虛構船名與 ISO 6346 貨櫃號、決定性種子，頁面標示 `demo`。理由：沒有正式授權；岸基覆蓋撐不起產地 → 台灣的完整航程；真實船＋虛構貨物放公開頁會誤導；可重現、可回放測試（SHP-F-004）。
@@ -389,6 +389,13 @@
     - **S1 不採用 aisstream**：握手逾時 30 秒時，311 次執行成功 215 次（69.1%）、連線 707 次成功 215 次（30.4%），握手中位數 24.4 秒（p90 29.8 秒）；10 個港口方框只有 PABLB、BRSSZ 有穩定資料，TWKEL 7 天 7 筆，DJJIB、KEMBA、COBUN、GTPRQ、IDBLW、TWKHH、VNSGN 皆 0。生豆出口港幾乎沒有岸基覆蓋，就算連線全部成功也撐不起產地 → 台灣的航程；加上沒有條款與 SLA → 公開頁與偵測一律用模擬航程（D1），aisstream 不是任何環境的資料來源。
     - **S2 撤銷 key**：刪除 Dev SSM 參數，並在 aisstream 刪除 key；stack 移除（CDK 不會刪除已從 app 移除的 stack → 手動 `delete-stack`）；資料由 Dev raw 30 天生命週期刪除。
     - 共用 `shipment-dlq`（F7）的代價：spike 失敗會讓其他功能的部署驗證失敗；清空前以總數＋`requestContext.functionArn` 抽樣確認來源。
+  - **P2c 補充決策（2026-11-27，Chester 逐項確認；PR #103，status §10.23）**：P2c 是 P2b 資料的只讀消費者，只改 trace stack。
+    - **G1 推定對應**：docs/04 的「生豆批次 → 貨運 → 倉庫入庫 → 烘焙批次」改為投影時推定，不新增倉庫入庫實體、不在烘焙批次記錄 `shipment_id`。**G3** 巢狀 `voyage`＋頂層 `attributions`（UN/LOCODE 授權不明確，頁面寫明出處）。**G4** staff 依船次追溯不在 P2c。**G5** Dev ×24 的日期照實顯示。
+    - **F1 切點**：同一個 lot、`ARRIVED`、`ata` 早於烘焙日 00:00（Asia/Taipei），取 `ata` 最晚者 → 投影（09:05）時結果已固定。**F4** 因此只由 `RoastBatchRoasted`／`RoastBatchRecalled` 觸發，不訂閱 `Vessel*`（P2 資料設計原寫「`VesselArrived` 時重投影」）。
+    - **F2／F3 白名單**：港口 code／name／country、船名、台北日期、航跡 ≤ 100 點 `[lon, lat]`（小數 2 位、無時間）；不含貨運 ID、訂艙號、貨櫃號、`vessel_id`、航次號、計畫日、ETA。
+    - **F5** `sea`／`domestic`（不在 `lot-routes.json`）／`none`，不顯示在途或 ETA（已烘焙的豆子不在海上；避開離港初期 ETA 偏差）。**F6** 貨運 `synthetic` 與烘焙批次一致，`sea` 時 `voyage.demo` 一律 true（D1）。**F7** schema 2、不回補。
+    - **F8 IAM**：投影角色 GetItem 加 `SHIP#*`；Query 只限 `LOT#*`＋`dynamodb:Select = SPECIFIC_ATTRIBUTES`＋`dynamodb:Attributes` ＝ 邊欄位（`ForAllValues` 對空集合為 true → Select 條件不可省略）。**F9** Dev 正向資料等模擬烘焙廠排程，冪等以手動重送事件驗證。
+    - 替代方案：烘焙批次記錄 `shipment_id`（改 api stack、舊批次沒有欄位）、倉庫入庫實體（範圍約兩倍）、`VesselArrived` 觸發（F1 之後不會改變任何已烘焙的頁面）、每日全部重建（要 Scan）、顯示下一筆在途 ETA（不是這包豆子）、Query 只限 `LeadingKeys`（讀得到 `LOT#…/META` 與 `ROAST#` 邊）。
 - **後果 Consequences**：
   - 告警：P2a 後每環境 11、P2b 後 12（2026-11-21 實測）、P2e 後 13；組織合計 P2 完成後約 26（每月約 USD 1.6）。ADR-030 D9 改為管控組織總數、告警費 ≤ USD 2／月，`verify-ops-stack.sh` 與 `verify-simulator-stack.sh` 上限 ≤ 13（不變條件，不寫死目前數量）。
   - P2a 本身幾乎不增加費用（告警 +USD 0.10／月／環境）；P2a-2（Firehose）之後增加，開始前先看 Dev 費用（Dev 月預算 2026-11-20 起 USD 10）。
