@@ -17,6 +17,7 @@ import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 import { Construct } from 'constructs';
+import { EDGE_ATTRIBUTES } from '../../../../services/shipment/src/edge-attributes';
 import { SITE_FILES } from '../../../../services/traceability/src/site-publisher';
 import { DATA_CLASS_TAG, EDGE_REGION, EnvName, LambdaSettings, TraceSettings } from '../config';
 import { BrewlineFunction, SERVICES_ROOT } from '../constructs/brewline-function';
@@ -161,16 +162,34 @@ export class TraceStack extends Stack {
       module: 'traceability',
       name: 'trace-projector',
       entry: 'traceability/src/projector.ts',
-      description: 'RoastBatchRoasted/Recalled → allow-listed public JSON in S3 (ADR-031 D2)',
+      description: 'RoastBatchRoasted/Recalled → allow-listed public JSON in S3, incl. the ocean journey (ADR-031 D2, P2c)',
       reservedConcurrency: props.lambda.reservedConcurrency.traceProjector,
       environment: { TABLE_NAME: tableName, BUCKET_NAME: bucket.bucketName, POWERTOOLS_SERVICE_NAME: 'traceability-trace-projector' },
     });
+    // P2c：多讀 SHIP#（META、TRACK）。只有讀取；DynamoDB 沒有任何寫入權限。
+    // P2c adds SHIP# (META, TRACK) reads. Read-only: no DynamoDB write action at all.
     projector.role.addToPolicy(
       new iam.PolicyStatement({
-        sid: 'ReadRoastLotProduct',
+        sid: 'ReadTraceItems',
         actions: ['dynamodb:GetItem'],
         resources: [tableArn],
-        conditions: { 'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['ROAST#*', 'LOT#*', 'PRODUCT#*'] } },
+        conditions: { 'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['ROAST#*', 'LOT#*', 'PRODUCT#*', 'SHIP#*'] } },
+      }),
+    );
+    // P2c（F8）：查批次的貨運邊。LeadingKeys 只能限制分割鍵 → 另外要求 Select = SPECIFIC_ATTRIBUTES、只能取邊的欄位，
+    // 所以 Query 讀不到 LOT#…/META 的其他欄位或 ROAST# 邊的內容。`ForAllValues` 對空集合為 true → Select 條件不可省略。
+    // Lot → shipment edges. LeadingKeys only constrains the partition key, so the Query must also project only the edge
+    // attributes; the Select condition is mandatory because ForAllValues is true for an empty set.
+    projector.role.addToPolicy(
+      new iam.PolicyStatement({
+        sid: 'QueryLotShipmentEdges',
+        actions: ['dynamodb:Query'],
+        resources: [tableArn],
+        conditions: {
+          'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['LOT#*'] },
+          StringEquals: { 'dynamodb:Select': 'SPECIFIC_ATTRIBUTES' },
+          'ForAllValues:StringEquals': { 'dynamodb:Attributes': [...EDGE_ATTRIBUTES] },
+        },
       }),
     );
     projector.role.addToPolicy(

@@ -15,3 +15,10 @@ dd { margin: 0; }
 .recall p { margin: .25rem 0 0; }
 .muted { color: var(--muted); }
 footer { margin-top: 3rem; font-size: .85rem; color: var(--muted); }
+.small { font-size: .85rem; }
+.map { margin-top: .75rem; }
+svg.track { display: block; width: 100%; height: auto; max-height: 16rem; border: 1px solid var(--muted); border-radius: .5rem; }
+svg.track .route { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+svg.track .pol, svg.track .pod { fill: var(--accent); }
+svg.track .pod { fill: var(--fg); }
+svg.track .label { fill: var(--fg); font-family: system-ui, sans-serif; }
