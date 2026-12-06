@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { RoastIdSchema } from '../../ordering/src/lib/trace-model';
 import { TraceRepo } from '../../ordering/src/lib/trace-repo';
 import { buildProjection, PROJECTION_CACHE_CONTROL } from './projection';
+import { VoyageReader, VoyageRepo } from './voyage-repo';
 
 /**
  * 溯源投影函數（S2c）：RoastBatchRoasted／RoastBatchRecalled → 讀 ROAST／LOT／PRODUCT 的 META →
@@ -17,6 +18,9 @@ import { buildProjection, PROJECTION_CACHE_CONTROL } from './projection';
  * - 冪等：同一批次重複投影只是覆寫同一個物件（內容只差 generated_at）→ 不需要去重表。
  * - 一律用強一致讀取：事件可能比最終一致讀取更早到 / Strongly consistent reads (the event may beat replication).
  * - 日誌不記錄 QR token（token 等於公開頁的網址）/ Never log the QR token (it is the page URL).
+ * - P2c：同時讀海運資料算出 voyage（F1：只看烘焙日 00:00 前已抵達的貨運 → 結果在烘焙前就固定，
+ *   所以只由 Roasted／Recalled 觸發，不訂閱 Vessel*，F4）。日誌不記錄貨運 ID 以外的海運識別碼。
+ *   P2c also computes the voyage; the chosen shipment is fixed before roasting, so no Vessel* trigger is needed.
  */
 
 export const logger = new Logger();
@@ -26,10 +30,12 @@ const DetailSchema = z.object({ roast_id: RoastIdSchema, event_id: z.string().op
 
 let repo: TraceRepo | undefined;
 let s3: S3Client | undefined;
+let voyages: VoyageReader | undefined;
 
-export function setClientsForTesting(r: TraceRepo | undefined, s: S3Client | undefined): void {
+export function setClientsForTesting(r: TraceRepo | undefined, s: S3Client | undefined, v?: VoyageReader): void {
   repo = r;
   s3 = s;
+  voyages = v;
 }
 
 function env(name: string): string {
@@ -48,7 +54,11 @@ export const handler = async (event: EventBridgeEvent<string, unknown>): Promise
     return { outcome: 'ignored' };
   }
   const { roast_id: roastId } = parsed.data;
-  repo ??= new TraceRepo(DynamoDBDocumentClient.from(tracer.captureAWSv3Client(new DynamoDBClient({}))), env('TABLE_NAME'));
+  if (!repo || !voyages) {
+    const doc = DynamoDBDocumentClient.from(tracer.captureAWSv3Client(new DynamoDBClient({})));
+    repo ??= new TraceRepo(doc, env('TABLE_NAME'));
+    voyages ??= new VoyageRepo(doc, env('TABLE_NAME'));
+  }
   s3 ??= tracer.captureAWSv3Client(new S3Client({}));
 
   const roast = await repo.getRoast(roastId, true);
@@ -63,7 +73,12 @@ export const handler = async (event: EventBridgeEvent<string, unknown>): Promise
   // Lots and products are seeded and never deleted, so a miss is an error: retry, then the DLQ alarm.
   if (!lot || !product) throw new Error('Lot or product not found');
 
-  const result = buildProjection(roast, lot, product, new Date());
+  // 還不會發布的批次（未烘焙、沒有 token）不讀海運資料 / Skip shipment reads when nothing will be published.
+  const voyage =
+    roast.status === 'ROASTED' && roast.qr_token
+      ? await voyages.voyageFor({ lotId: roast.lot_id, roastDate: roast.roast_date, synthetic: roast.synthetic === true })
+      : ({ kind: 'none' } as const);
+  const result = buildProjection(roast, lot, product, voyage, new Date());
   if (result.kind === 'skip') {
     logger.info('Projection skipped', { roastId, reason: result.reason, detailType: event['detail-type'] });
     return { outcome: 'skipped' };
@@ -77,6 +92,6 @@ export const handler = async (event: EventBridgeEvent<string, unknown>): Promise
       CacheControl: PROJECTION_CACHE_CONTROL,
     }),
   );
-  logger.info('Projection published', { roastId, recalled: result.body.recall !== undefined, demo: result.body.demo });
+  logger.info('Projection published', { roastId, recalled: result.body.recall !== undefined, demo: result.body.demo, voyage: result.body.voyage.kind });
   return { outcome: 'published' };
 };
