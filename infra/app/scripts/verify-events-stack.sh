@@ -62,8 +62,12 @@ check "Mapping retries"          "$(jq -r .MaximumRetryAttempts <<<"$esm")" "3"
 check "Mapping bisect on error"  "$(jq -r .BisectBatchOnFunctionError <<<"$esm")" "true"
 check "Mapping on-failure → DLQ" "$(jq -r '.DestinationConfig.OnFailure.Destination // "none"' <<<"$esm")" \
   "arn:aws:sqs:${region}:$(cut -d: -f5 <<<"$stream_arn"):brewline-${env_name}-events-stream-dlq"
-check "Mapping filters (order, stock, roast batch, shipment)" "$(jq -r '.FilterCriteria.Filters | length' <<<"$esm")" "4"
+check "Mapping filters (order, stock, roast batch, shipment, EDI file)" "$(jq -r '.FilterCriteria.Filters | length' <<<"$esm")" "5"
+# 每個事件來源對應預設最多 5 條過濾（可申請到 10）→ 再新增前先合併或申請配額 / Default quota: 5 filters per mapping.
+check "Mapping filters within the default quota (≤ 5)" "$(jq -r '.FilterCriteria.Filters | length <= 5' <<<"$esm")" "true"
 check "Shipment filter present" "$(jq -r '[.FilterCriteria.Filters[].Pattern | fromjson | .dynamodb.NewImage.entity.S[0]? // empty] | index("Shipment") != null' <<<"$esm")" "true"
+check "EDI file filter (INSERT, quarantined)" "$(jq -r '[.FilterCriteria.Filters[].Pattern | fromjson | select(.dynamodb.NewImage.entity.S[0]? == "EdiFile")
+  | (.eventName == ["INSERT"] and .dynamodb.NewImage.outcome.S == ["quarantined"])] == [true]' <<<"$esm")" "true"
 
 fn=$(out PublisherFunctionName)
 cfg=$(aws lambda get-function-configuration --function-name "$fn" --region "$region" --output json)

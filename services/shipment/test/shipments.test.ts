@@ -156,7 +156,7 @@ describe('ShipmentRepo', () => {
     });
     const d = await repo.getDetail(SID);
     expect(d?.shipment.status).toBe('DEPARTED');
-    expect(d?.events.map((e) => e.transportEventTypeCode)).toEqual(['DEPA', 'ARRI']);
+    expect(d?.events.map((e) => (e.eventType === 'TRANSPORT' ? e.transportEventTypeCode : e.equipmentEventTypeCode))).toEqual(['DEPA', 'ARRI']);
     expect(d?.track).toEqual([[1, 2, 't']]);
 
     ddb.on(QueryCommand, { ExpressionAttributeValues: { ':pk': 'LOT#L-2026-001', ':p': 'SHIP#' } }).resolves({

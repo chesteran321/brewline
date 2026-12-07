@@ -575,7 +575,18 @@ paths:
                   - $ref: '#/components/schemas/Shipment'
                   - type: object
                     properties:
-                      events: { type: array, items: { $ref: '#/components/schemas/DcsaTransportEvent' } }
+                      events:
+                        type: array
+                        description: 運輸事件（P2b 偵測器）與設備事件（P2d IFTSTA）合併，依 eventDateTime 排序 / Transport and equipment events in one timeline
+                        items:
+                          oneOf:
+                            - { $ref: '#/components/schemas/DcsaTransportEvent' }
+                            - { $ref: '#/components/schemas/DcsaEquipmentEvent' }
+                          discriminator:
+                            propertyName: eventType
+                            mapping:
+                              TRANSPORT: '#/components/schemas/DcsaTransportEvent'
+                              EQUIPMENT: '#/components/schemas/DcsaEquipmentEvent'
                       track:
                         type: array
                         maxItems: 200
@@ -872,6 +883,24 @@ components:
             facilityTypeCode: { type: string, enum: [POTE] }
             carrierVoyageNumber: { type: string }
             vessel: { type: object, properties: { vesselName: { type: string } } }
+    DcsaEquipmentEvent:
+      type: object
+      description: >-
+        DCSA Track & Trace 2.2.0 設備事件（子集；EVENT_DOMAIN 1.0.4、DCSA_DOMAIN 1.0.3）。由 IFTSTA（UNTDID D.24A，狀態代碼 UN/ECE Rec 24）
+        解析而來（P2d）。/ DCSA T&T 2.2.0 equipment event (subset), parsed from IFTSTA.
+      required: [eventID, eventType, eventClassifierCode, eventDateTime, eventCreatedDateTime, equipmentEventTypeCode, equipmentReference, ISOEquipmentCode, emptyIndicatorCode, eventLocation, documentReferences]
+      properties:
+        eventID: { type: string, format: uuid }
+        eventType: { type: string, enum: [EQUIPMENT] }
+        eventClassifierCode: { type: string, enum: [ACT] }
+        eventDateTime: { type: string, format: date-time }
+        eventCreatedDateTime: { type: string, format: date-time }
+        equipmentEventTypeCode: { type: string, enum: [GTIN, LOAD, DISC, GTOT] }
+        equipmentReference: { type: string, maxLength: 15 }
+        ISOEquipmentCode: { type: string, enum: ['22G1'] }
+        emptyIndicatorCode: { type: string, enum: [LADEN] }
+        eventLocation: { type: object, properties: { UNLocationCode: { type: string } } }
+        documentReferences: { type: array, items: { type: object, properties: { documentReferenceType: { type: string, enum: [BKG] }, documentReferenceValue: { type: string } } } }
     Error:
       type: object
       properties:

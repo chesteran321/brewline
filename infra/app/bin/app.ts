@@ -205,10 +205,11 @@ const shipmentStack = new ShipmentStack(app, `brewline-${env.name}-shipment`, {
   envName: env.name,
   lambda: env.lambda,
   env: { account: env.account, region: env.region },
-  description: 'BrewLine shipment tracking (P2b, ADR-032): voyage detector, positions rule, shipment DLQ, positions table',
+  description: 'BrewLine shipment tracking (P2b/P2d, ADR-032): voyage detector, IFTSTA parser, rules, shipment DLQ, positions table',
   terminationProtection: env.name === 'prod',
 });
 shipmentStack.addStackDependency(dataStack, 'table and CMK (SSM)');
 shipmentStack.addStackDependency(opsStack, 'DLQ alarm publishes to the ops topic (SSM)');
 shipmentStack.addStackDependency(lakeStack, 'lake bucket with EventBridge notifications and the brewline_raw database (SSM)');
+shipmentStack.addStackDependency(eventsStack, 'EdiParseFailed rule on the brewline-<env> bus (SSM bus ARN, P2d)');
 Tags.of(shipmentStack).add('module', 'shipment', { priority: 200 });

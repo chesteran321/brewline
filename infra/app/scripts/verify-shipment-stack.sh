@@ -121,4 +121,72 @@ check "DeleteItem SHIP# (neg)"           "$(sim dynamodb:DeleteItem "$table_arn"
 check "Scan (explicit deny)"             "$(sim dynamodb:Scan "$table_arn")" "explicitDeny"
 check "events:PutEvents (neg)"           "$(sim events:PutEvents "arn:aws:events:${region}:${account}:event-bus/brewline-${env_name}")" "implicitDeny"
 
+# ===================== P2d：IFTSTA 解析 / IFTSTA parser =====================
+# --- 7) 解析函數 / Parser function ---
+pfn=$(out EdiParserFunctionName)
+check "Parser function name" "$pfn" "brewline-${env_name}-shipment-edi-parser"
+check "SSM edi-parser-function-name = output" "$(ssm "/brewline/${env_name}/shipment/edi-parser-function-name")" "$pfn"
+pcfg=$(aws lambda get-function-configuration --function-name "$pfn" --region "$region" --output json)
+check "Parser runtime"      "$(jq -r .Runtime <<<"$pcfg")" "nodejs24.x"
+check "Parser architecture" "$(jq -c .Architectures <<<"$pcfg")" '["arm64"]'
+check "Parser tracing"      "$(jq -r .TracingConfig.Mode <<<"$pcfg")" "Active"
+check "Parser timeout (s)"  "$(jq -r .Timeout <<<"$pcfg")" "60"
+check "Parser reserved concurrency" "$(aws lambda get-function-concurrency --function-name "$pfn" --region "$region" \
+  --query ReservedConcurrentExecutions --output text)" "1"
+peic=$(aws lambda get-function-event-invoke-config --function-name "$pfn" --region "$region" --output json)
+check "Parser async retries" "$(jq -r .MaximumRetryAttempts <<<"$peic")" "2"
+check "Parser async on-failure → DLQ" "$(jq -r '.DestinationConfig.OnFailure.Destination // "none"' <<<"$peic")" "$dlq_arn"
+
+# --- 8) 規則：edi/inbound/（預設 bus）、EdiParseFailed（brewline bus → ops-alerts）/ Rules ---
+erule=$(aws events describe-rule --name "brewline-${env_name}-shipment-edi-inbound" --region "$region" --output json)
+check "EDI rule state" "$(jq -r .State <<<"$erule")" "ENABLED"
+check "EDI rule on the default bus" "$(jq -r .EventBusName <<<"$erule")" "default"
+epat=$(jq -r .EventPattern <<<"$erule")
+check "EDI rule source"      "$(jq -c .source <<<"$epat")" '["aws.s3"]'
+check "EDI rule bucket = lake" "$(jq -c .detail.bucket.name <<<"$epat")" "[\"${lake}\"]"
+check "EDI rule key prefix" "$(jq -c .detail.object.key <<<"$epat")" '[{"prefix":"edi/inbound/"}]'
+etgt=$(aws events list-targets-by-rule --rule "brewline-${env_name}-shipment-edi-inbound" --region "$region" --output json)
+check "EDI rule targets" "$(jq '.Targets | length' <<<"$etgt")" "1"
+check "EDI rule target = parser" "$(jq -r '.Targets[0].Arn | endswith(":function:'"$pfn"'")' <<<"$etgt")" "true"
+check "EDI rule target DLQ" "$(jq -r '.Targets[0].DeadLetterConfig.Arn // "none"' <<<"$etgt")" "$dlq_arn"
+bus="brewline-${env_name}"
+topic_arn=$(ssm "/brewline/${env_name}/ops/alerts-topic-arn")
+frule=$(aws events describe-rule --name "brewline-${env_name}-edi-parse-failed" --event-bus-name "$bus" --region "$region" --output json)
+check "EdiParseFailed rule state" "$(jq -r .State <<<"$frule")" "ENABLED"
+check "EdiParseFailed rule pattern" "$(jq -c '.EventPattern | fromjson | [.source, .["detail-type"]]' <<<"$frule")" '[["brewline.shipment"],["EdiParseFailed"]]'
+ftgt=$(aws events list-targets-by-rule --rule "brewline-${env_name}-edi-parse-failed" --event-bus-name "$bus" --region "$region" --output json)
+check "EdiParseFailed targets" "$(jq '.Targets | length' <<<"$ftgt")" "1"
+check "EdiParseFailed target = ops-alerts" "$(jq -r '.Targets[0].Arn' <<<"$ftgt")" "$topic_arn"
+check "EdiParseFailed target DLQ" "$(jq -r '.Targets[0].DeadLetterConfig.Arn // "none"' <<<"$ftgt")" "$dlq_arn"
+check "EdiParseFailed message has reason and file" "$(jq -r '.Targets[0].InputTransformer.InputPathsMap | (has("detail-reason") and has("detail-file"))' <<<"$ftgt")" "true"
+
+# --- 9) 解析函數角色：政策模擬 / Parser role: policy simulation ---
+role=$(jq -r .Role <<<"$pcfg")
+edi_ok='pk,sk,entity,event,received_at,source_file,late,synthetic'
+check "Parser GetObject edi/inbound/"          "$(sim s3:GetObject "${lake_arn}/edi/inbound/dt=2026-12-18/1500-x.edi")" "allowed"
+check "Parser DeleteObject edi/inbound/"       "$(sim s3:DeleteObject "${lake_arn}/edi/inbound/dt=2026-12-18/1500-x.edi")" "allowed"
+check "Parser PutObject edi/archive/"          "$(sim s3:PutObject "${lake_arn}/edi/archive/dt=2026-12-18/1500-x.edi")" "allowed"
+check "Parser PutObject edi/quarantine/"       "$(sim s3:PutObject "${lake_arn}/edi/quarantine/dt=2026-12-18/1500-x.edi")" "allowed"
+check "Parser ListBucket edi/inbound/"         "$(sim s3:ListBucket "$lake_arn" --context-entries "ContextKeyName=s3:prefix,ContextKeyValues=edi/inbound/x,ContextKeyType=string")" "allowed"
+check "Parser KMS via S3 (bucket context)"     "$(sim kms:GenerateDataKey "$key_arn" --context-entries "$via_s3" \
+  "ContextKeyName=kms:EncryptionContext:aws:s3:arn,ContextKeyValues=${lake_arn},ContextKeyType=string")" "allowed"
+check "Parser GetItem SHIP#"                   "$(sim dynamodb:GetItem "$table_arn" --context-entries "$(lk 'SHIP#s_x')")" "allowed"
+check "Parser GetItem EDIFILE#"                "$(sim dynamodb:GetItem "$table_arn" --context-entries "$(lk 'EDIFILE#abc')")" "allowed"
+check "Parser PutItem SHIP# event fields"      "$(sim dynamodb:PutItem "$table_arn" --context-entries "$(lk 'SHIP#s_x')" "$(attrs "$edi_ok")")" "allowed"
+check "Parser PutItem EDIFILE# marker fields"  "$(sim dynamodb:PutItem "$table_arn" --context-entries "$(lk 'EDIFILE#abc')" \
+  "$(attrs 'pk,sk,entity,outcome,reason,received_at,expires_at')")" "allowed"
+check "Parser GetObject edi/archive/ (neg)"    "$(sim s3:GetObject "${lake_arn}/edi/archive/x.edi")" "implicitDeny"
+check "Parser PutObject edi/inbound/ (neg)"    "$(sim s3:PutObject "${lake_arn}/edi/inbound/x.edi")" "implicitDeny"
+check "Parser PutObject raw/positions/ (neg)"  "$(sim s3:PutObject "${lake_arn}/raw/positions/source=sim/x")" "implicitDeny"
+check "Parser ListBucket raw/ (neg)"           "$(sim s3:ListBucket "$lake_arn" --context-entries "ContextKeyName=s3:prefix,ContextKeyValues=raw/,ContextKeyType=string")" "implicitDeny"
+check "Parser PutItem LOT# (neg)"              "$(sim dynamodb:PutItem "$table_arn" --context-entries "$(lk 'LOT#L-1')" "$(attrs "$edi_ok")")" "implicitDeny"
+check "Parser PutItem SHIP# META fields (neg)" "$(sim dynamodb:PutItem "$table_arn" --context-entries "$(lk 'SHIP#s_x')" "$(attrs 'pk,sk,entity,status,version')")" "implicitDeny"
+check "Parser UpdateItem SHIP# (neg)"          "$(sim dynamodb:UpdateItem "$table_arn" --context-entries "$(lk 'SHIP#s_x')")" "implicitDeny"
+check "Parser DeleteItem EDIFILE# (neg)"       "$(sim dynamodb:DeleteItem "$table_arn" --context-entries "$(lk 'EDIFILE#abc')")" "implicitDeny"
+check "Parser Query SHIP# (neg)"               "$(sim dynamodb:Query "$table_arn" --context-entries "$(lk 'SHIP#s_x')")" "implicitDeny"
+check "Parser Scan (explicit deny)"            "$(sim dynamodb:Scan "$table_arn")" "explicitDeny"
+check "Parser events:PutEvents (neg)"          "$(sim events:PutEvents "arn:aws:events:${region}:${account}:event-bus/${bus}")" "implicitDeny"
+check "Parser sns:Publish (neg)"               "$(sim sns:Publish "$topic_arn")" "implicitDeny"
+check "Parser KMS direct (neg)"                "$(sim kms:Decrypt "$key_arn")" "implicitDeny"
+
 exit "$fail"

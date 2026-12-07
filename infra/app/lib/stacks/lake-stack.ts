@@ -114,6 +114,12 @@ export class LakeStack extends Stack {
         { id: 'curated', prefix: 'curated/', expiration: Duration.days(730) },
         { id: 'analytics', prefix: 'analytics/', expiration: Duration.days(730) },
         { id: 'quarantine', prefix: 'quarantine/', expiration: Duration.days(90) },
+        // P2d（H5）：IFTSTA。archive 1 年（docs/12 §3）、quarantine 與 quarantine/ 一致、inbound 與 shipment-dlq 保留期一致
+        // （DLQ 訊息與原檔一起消失，不留孤兒）；檔案只有數 KB，不轉 Glacier。Dev＝Prod。
+        // IFTSTA: archive one year; quarantine as quarantine/; inbound as long as shipment-dlq keeps messages.
+        { id: 'edi-archive', prefix: 'edi/archive/', expiration: Duration.days(365) },
+        { id: 'edi-quarantine', prefix: 'edi/quarantine/', expiration: Duration.days(90) },
+        { id: 'edi-inbound', prefix: 'edi/inbound/', expiration: Duration.days(14) },
         // 所有前綴：舊版本 30 天刪除、未完成的 multipart 7 天中止 / All prefixes.
         { id: 'noncurrent-and-multipart', noncurrentVersionExpiration: Duration.days(30), abortIncompleteMultipartUploadAfter: Duration.days(7) },
       ],

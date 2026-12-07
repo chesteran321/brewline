@@ -65,10 +65,13 @@ prefix_of() { jq -r '.Filter.Prefix // .Prefix // ""' <<<"$1"; }
 raw=$(rule raw)
 check "[lake] raw/ prefix + expiration" "$(prefix_of "$raw") $(jq -r .Expiration.Days <<<"$raw")" "raw/ ${want_raw_days}"
 check "[lake] raw/ transition" "$(jq -r 'if (.Transitions // []) | length == 0 then "none" else "\(.Transitions[0].StorageClass) \(.Transitions[0].Days)" end' <<<"$raw")" "$want_glacier"
-for spec in "curated curated/ 730" "analytics analytics/ 730" "quarantine quarantine/ 90"; do
+# P2d（H5）：edi/ 三條（Dev＝Prod，不轉層）/ IFTSTA prefixes, same in both environments.
+for spec in "curated curated/ 730" "analytics analytics/ 730" "quarantine quarantine/ 90" \
+            "edi-archive edi/archive/ 365" "edi-quarantine edi/quarantine/ 90" "edi-inbound edi/inbound/ 14"; do
   read -r id pfx days <<<"$spec"
   r=$(rule "$id")
   check "[lake] ${pfx} prefix + expiration" "$(prefix_of "$r") $(jq -r .Expiration.Days <<<"$r")" "${pfx} ${days}"
+  case "$id" in edi-*) check "[lake] ${pfx} no transition" "$(jq -r '(.Transitions // []) | length' <<<"$r")" "0" ;; esac
 done
 all=$(rule noncurrent-and-multipart)
 check "[lake] all prefixes: noncurrent days, multipart abort days" \

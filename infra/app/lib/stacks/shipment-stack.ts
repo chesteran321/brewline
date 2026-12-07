@@ -4,15 +4,18 @@ import * as events from 'aws-cdk-lib/aws-events';
 import * as targets from 'aws-cdk-lib/aws-events-targets';
 import * as glue from 'aws-cdk-lib/aws-glue';
 import * as iam from 'aws-cdk-lib/aws-iam';
+import * as sns from 'aws-cdk-lib/aws-sns';
 import * as destinations from 'aws-cdk-lib/aws-lambda-destinations';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 import { Construct } from 'constructs';
+import { EDI_WRITE_ATTRIBUTES } from '../../../../services/shipment/src/edi/attributes';
 import { EnvName, LambdaSettings } from '../config';
 import { BrewlineFunction } from '../constructs/brewline-function';
 import { DataStack } from './data-stack';
+import { EventsStack } from './events-stack';
 import { LAKE_DATABASES, LakeStack } from './lake-stack';
-import { notifyAlarms } from './ops-stack';
+import { OpsStack, notifyAlarms } from './ops-stack';
 
 export interface ShipmentStackProps extends StackProps {
   readonly envName: EnvName;
@@ -23,6 +26,10 @@ export interface ShipmentStackProps extends StackProps {
 export const POSITIONS_PREFIX = 'raw/positions/';
 export const POSITIONS_TABLE = 'positions';
 export const POSITIONS_PROJECTION_START = '2026-11-21';
+/** IFTSTA 的前綴（P2d，ADR-032 D12；status §10.21 的前綴慣例）/ IFTSTA prefixes. */
+export const EDI_INBOUND_PREFIX = 'edi/inbound/';
+export const EDI_ARCHIVE_PREFIX = 'edi/archive/';
+export const EDI_QUARANTINE_PREFIX = 'edi/quarantine/';
 
 /**
  * 海運追蹤（P2b-2，docs/06，ADR-032 D1／D8 與補充 E3–E7）：
@@ -34,6 +41,9 @@ export const POSITIONS_PROJECTION_START = '2026-11-21';
  * | 規則（**預設 bus**）`brewline-<env>-shipment-positions` | `aws.s3` `Object Created`，只比對 lake bucket 與 `raw/positions/` 前綴（E5） |
  * | `shipment-dlq`＋告警 | 規則投遞失敗與函數重試 2 次後的失敗都進這裡（D8：每模組一個 DLQ） |
  * | Glue 表 `brewline_raw.positions` | 位置檔的 Athena 表（partition projection：source × dt） |
+ * | 解析函數 `brewline-<env>-shipment-edi-parser`（P2d） | `edi/inbound/` 的 IFTSTA → DCSA 設備事件（只寫 DynamoDB）→ 原檔搬到 archive／quarantine |
+ * | 規則（預設 bus）`brewline-<env>-shipment-edi-inbound`（P2d） | `aws.s3` `Object Created`，只比對 lake bucket 與 `edi/inbound/` |
+ * | 規則（brewline bus）`brewline-<env>-edi-parse-failed`（P2d） | `EdiParseFailed` → `ops-alerts`（每個壞檔一封，D6／H3）；DLQ＝`shipment-dlq` |
  *
  * `VesselDeparted`／`VesselArrived` 由 events stack 的 Streams 發布函數產生（E6）→ 這裡沒有 events:PutEvents，
  * bus 資源政策的白名單不用改。
@@ -131,10 +141,109 @@ export class ShipmentStack extends Stack {
       targets: [new targets.LambdaFunction(detector.function, { deadLetterQueue: dlq, retryAttempts: 3, maxEventAge: Duration.hours(2) })],
     });
 
-    // --- 4) 告警（每環境 12 個，ADR-030 D9 修訂）/ Alarm ---
+    // --- 3b) IFTSTA 解析函數（P2d，D4）/ IFTSTA parser ---
+    // 單一 Lambda（不用 Step Functions：每檔 6–8 次轉換，Dev 一個月就超過組織免費的 4,000 次）。
+    // A single function; Step Functions would exceed the organisation's free 4,000 transitions a month in Dev alone.
+    const parser = new BrewlineFunction(this, 'EdiParser', {
+      envName,
+      lambda: props.lambda,
+      module: 'shipment',
+      name: 'edi-parser',
+      entry: 'shipment/src/handlers/edi-parser.ts',
+      description: 'edi/inbound/ IFTSTA (D.24A subset) → DCSA equipment events (DynamoDB only) → edi/archive or edi/quarantine',
+      reservedConcurrency: props.lambda.reservedConcurrency.ediParser,
+      timeout: Duration.seconds(60),
+      environment: { TABLE_NAME: tableName, LAKE_BUCKET: bucketName, POWERTOOLS_SERVICE_NAME: 'shipment-edi-parser' },
+    });
+    const parserStatements = [
+      new iam.PolicyStatement({ sid: 'ReadInbound', actions: ['s3:GetObject'], resources: [`${bucketArn}/${EDI_INBOUND_PREFIX}*`] }),
+      new iam.PolicyStatement({
+        sid: 'WriteArchiveQuarantine',
+        actions: ['s3:PutObject'],
+        resources: [`${bucketArn}/${EDI_ARCHIVE_PREFIX}*`, `${bucketArn}/${EDI_QUARANTINE_PREFIX}*`],
+      }),
+      new iam.PolicyStatement({ sid: 'DeleteInbound', actions: ['s3:DeleteObject'], resources: [`${bucketArn}/${EDI_INBOUND_PREFIX}*`] }),
+      // 沒有 ListBucket 時，不存在的物件回 403；有了才回 404（NoSuchKey）→ 重複投遞的事件可以安全略過。只限 inbound 前綴。
+      // Without ListBucket a missing key is a 403; with it, a 404, so repeated deliveries can be ignored. Inbound only.
+      new iam.PolicyStatement({
+        sid: 'ListInbound',
+        actions: ['s3:ListBucket'],
+        resources: [bucketArn],
+        conditions: { StringLike: { 's3:prefix': [`${EDI_INBOUND_PREFIX}*`] } },
+      }),
+      // CopyObject：讀來源要解密、寫目的地要產生資料金鑰；Bucket Key → 加密內容是 bucket ARN（P2a-2 教訓）
+      // CopyObject decrypts the source and generates a data key for the copy; with a Bucket Key the context is the bucket ARN.
+      new iam.PolicyStatement({
+        sid: 'KmsViaS3',
+        actions: ['kms:Decrypt', 'kms:GenerateDataKey'],
+        resources: [keyArn],
+        conditions: { StringEquals: { 'kms:ViaService': `s3.${this.region}.amazonaws.com`, 'kms:EncryptionContext:aws:s3:arn': bucketArn } },
+      }),
+      new iam.PolicyStatement({ sid: 'ReadShipmentAndMarker', actions: ['dynamodb:GetItem'], resources: [tableArn], conditions: keys(['SHIP#*', 'EDIFILE#*']) }),
+      // 交易內的 Put 也以 dynamodb:PutItem 授權。欄位限事件與標記的欄位名稱（IAM 不能依 sk 限制 → 蓋掉 META 由
+      // 程式的 attribute_not_exists 擋，規格 §6.1）。
+      // Puts inside a transaction are authorised as PutItem. Attribute names only: overwriting META is blocked in code.
+      new iam.PolicyStatement({
+        sid: 'WriteEventAndMarker',
+        actions: ['dynamodb:PutItem'],
+        resources: [tableArn],
+        conditions: { ...keys(['SHIP#*', 'EDIFILE#*']), 'ForAllValues:StringEquals': { 'dynamodb:Attributes': [...EDI_WRITE_ATTRIBUTES] } },
+      }),
+      new iam.PolicyStatement({
+        sid: 'KmsViaDynamoDB',
+        actions: ['kms:Decrypt', 'kms:Encrypt', 'kms:GenerateDataKey'],
+        resources: [keyArn],
+        conditions: { StringEquals: { 'kms:ViaService': `dynamodb.${this.region}.amazonaws.com` } },
+      }),
+      new iam.PolicyStatement({ sid: 'DenyScan', effect: iam.Effect.DENY, actions: ['dynamodb:Scan'], resources: [tableArn, `${tableArn}/index/*`] }),
+    ];
+    for (const st of parserStatements) parser.role.addToPolicy(st);
+    for (const prefix of [EDI_INBOUND_PREFIX, EDI_ARCHIVE_PREFIX, EDI_QUARANTINE_PREFIX]) {
+      Validations.of(parser.role).acknowledge({
+        id: `AwsSolutions-IAM5[Resource::<SsmParameterValuebrewline${envName}lakebucketarnC96584B6F00A464EAD1953AFF4B05118Parameter>/${prefix}*]`,
+        reason: 'One object per IFTSTA event; keys are dated, so the prefix cannot be narrower (P2d).',
+      });
+    }
+    // 非預期失敗：非同步重試 2 次 → DLQ（預期失敗不丟錯，搬到 quarantine）/ Unexpected failures only.
+    parser.function.configureAsyncInvoke({ retryAttempts: 2, maxEventAge: Duration.hours(6), onFailure: new destinations.SqsDestination(dlq) });
+    const ediRule = new events.Rule(this, 'EdiInboundRule', {
+      ruleName: `brewline-${envName}-shipment-edi-inbound`,
+      description: 'New edi/inbound/ objects in the lake bucket → IFTSTA parser (P2d)',
+      eventPattern: {
+        source: ['aws.s3'],
+        detailType: ['Object Created'],
+        detail: { bucket: { name: [bucketName] }, object: { key: [{ prefix: EDI_INBOUND_PREFIX }] } },
+      },
+      targets: [new targets.LambdaFunction(parser.function, { deadLetterQueue: dlq, retryAttempts: 3, maxEventAge: Duration.hours(2) })],
+    });
+
+    // --- 3c) EdiParseFailed → 維運主題（D6：Outbox；每個壞檔一封，不受告警狀態影響）/ EdiParseFailed → ops topic ---
+    const bus = events.EventBus.fromEventBusArn(this, 'Bus', param(`${EventsStack.parameterPrefix(envName)}/bus-arn`));
+    const opsTopic = sns.Topic.fromTopicArn(this, 'OpsTopic', param(`${OpsStack.parameterPrefix(envName)}/alerts-topic-arn`));
+    const field = (path: string) => events.EventField.fromPath(path);
+    new events.Rule(this, 'EdiParseFailedRule', {
+      eventBus: bus,
+      ruleName: `brewline-${envName}-edi-parse-failed`,
+      description: 'EdiParseFailed (quarantined IFTSTA file) → ops alerts topic (P2d)',
+      eventPattern: { source: ['brewline.shipment'], detailType: ['EdiParseFailed'] },
+      targets: [
+        new targets.SnsTopic(opsTopic, {
+          message: events.RuleTargetInput.fromText(
+            `[BrewLine ${envName}] EDI parse failed (${field('$.detail.reason')}), file ${field('$.detail.file')}, ` +
+              `synthetic=${field('$.detail.synthetic')} at ${field('$.detail.occurred_at')}`,
+          ),
+          deadLetterQueue: dlq,
+          retryAttempts: 3,
+          maxEventAge: Duration.hours(2),
+        }),
+      ],
+    });
+
+    // --- 4) 告警（每環境 12 個，ADR-030 D9 修訂；P2d 不新增）/ Alarm (P2d adds none) ---
     new cloudwatch.Alarm(this, 'DlqAlarm', {
       alarmName: `brewline-${envName}-shipment-dlq-not-empty`,
-      alarmDescription: 'Position files the voyage detector could not process, or rule deliveries that failed (ADR-032 D8).',
+      alarmDescription:
+        'Position files the voyage detector could not process, IFTSTA files that failed unexpectedly, or rule deliveries that failed (ADR-032 D8).',
       metric: dlq.metricApproximateNumberOfMessagesVisible({ period: Duration.minutes(5), statistic: 'Maximum' }),
       threshold: 1,
       evaluationPeriods: 1,
@@ -200,6 +309,7 @@ export class ShipmentStack extends Stack {
       ['dlq-arn', 'DlqArn', dlq.queueArn, 'Shipment module DLQ ARN (ADR-032 D8)'],
       ['dlq-url', 'DlqUrl', dlq.queueUrl, 'Shipment module DLQ URL'],
       ['detector-function-name', 'DetectorFunctionName', detector.function.functionName, 'Voyage detector function name'],
+      ['edi-parser-function-name', 'EdiParserFunctionName', parser.function.functionName, 'IFTSTA parser function name (P2d)'],
     ];
     for (const [name, outputId, value, description] of outputs) {
       new ssm.StringParameter(this, `Param${outputId}`, {
@@ -211,5 +321,6 @@ export class ShipmentStack extends Stack {
       new CfnOutput(this, outputId, { value });
     }
     new CfnOutput(this, 'PositionsRuleName', { value: rule.ruleName });
+    new CfnOutput(this, 'EdiInboundRuleName', { value: ediRule.ruleName });
   }
 }

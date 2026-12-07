@@ -9,6 +9,8 @@ import { UnLocodeSchema } from './seeds';
  *
  *   SHIP#<shipment_id>  / META                                  貨運＝一筆訂艙搭一個航次 / one booking on one voyage
  *   SHIP#<shipment_id>  / EVT#<eventDateTime>#<eventID>         DCSA T&T 2.2.0 運輸事件（P2b-2 偵測器寫入）
+ *   SHIP#<shipment_id>  / EVT#<eventDateTime>#<eventID>         DCSA 設備事件（P2d IFTSTA 解析器寫入；entity 區分，edi/model.ts）
+ *   EDIFILE#<sha256>    / META                                  IFTSTA 檔案標記（P2d，兩層冪等的檔案層）
  *   SHIP#<shipment_id>  / TRACK                                 航跡摘要 ≤ 200 點（P2b-2）
  *   LOT#<lot_id>        / SHIP#<planned_departure>#<id>         邊：批次 → 貨運（P2c 溯源頁用）
  *   VESSEL#<vessel_id>  / VOY#<planned_departure>#<id>          邊：船 → 貨運（P2b-2 偵測器用）
