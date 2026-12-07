@@ -1299,6 +1299,7 @@ P2c 是 P2b 海運資料的**只讀消費者**：投影函數多讀貨運資料�
 | ✅ 2026-11-19 | FSBP 全面整理（§9）：刪除 Dev／Prod 台北預設 VPC、5 項帳號設定、停用 Inspector.1/.2、6 項 SUPPRESSED → **100%**（2026-11-20） |
 | ✅ 2026-11-21 | P2b-1 訂艙 API＋模擬航程產生器（dry-run）、P2b-2 shipment stack＋航程偵測＋位置排程部署 Dev、Prod；驗證腳本修正 #85（§10.22，PR #83、#84、#85） |
 | ✅ 2026-11-25 | P2b Dev 運行觀察：第一筆訂艙、位置檔、`DEPA`、`ARRI` 與 V2–V8 全部通過（§10.22） |
+| ✅ 2026-12-07 | Dependabot 佇列清空（一次合併、部署一個；執行期依賴部署後等下一個整點的模擬器自然執行，Dev、Prod 健康檢查通過才合併下一個）：#97、#98（`@types/node`，範本不變 → 連續合併，Reject 前一個 run 的 Prod、只核准最新的）、#107（services minimatch 11.0.10，dev）、#95（Powertools 2.37.0：35 個函數只有 `Code` 變；11:05 那一輪 Dev／Prod 違規 0）、#87（aws-sdk 3.1173.0：同上；12:05 那一輪違規 0）、#96（aws-cdk-lib 2.278.0、cdk-nag 3.1.0：範本不變、沒有新的 cdk-nag 違規）；#102、#106 由 Dependabot 關閉；全部 Dev、Prod 0 ❌ |
 | ✅ 2026-12-06 | P2b Prod 觀察：第一筆訂艙（11-29 08:05）、第一個 `DEPA`（12-06 12:20 偵測、`atd` 10:30）皆＝預測值（§10.22） |
 | 2026-12-25 前後 | P2b Prod 第一個 `ARRI`（SIMV-11、L-2026-007 IDBLW→TWKEL，約 06:20；Prod Admin，只讀；§10.22） |
 | 待決 | 轉運／經停（ADR-032 補充 E8，P2b 只做直航）；庫存與到港連動（E2，目前補貨不看到港） |
@@ -1310,7 +1311,8 @@ P2c 是 P2b 海運資料的**只讀消費者**：投影函數多讀貨運資料�
 | 2027-01-05 | 月度檢視：Dev Config 費用（ADR-008 E2）、告警超出組織免費額度的費用 |
 | ✅ 2026-12-05 | P2c 公開頁海運旅程（§10.23，PR #103）：Dev M0–M3、Prod 首日（`none` 11、`domestic` 1、DLQ 0）通過 |
 | 2026-12-26 後 | P2c Prod P3：第一個 `kind sea` 公開頁（L-2026-007，`arrived_on 2026-12-25`；Prod Admin 只讀，§10.23） |
-| jest 支援 glob 14 後 | Dependabot 警示 #9、#10（`glob`，dev-only）已 dismiss：jest 需要 `glob ^13`，修補只在 14.x → 屆時重新評估 |
+| jest 支援 glob 14 後 | Dependabot 警示 #9、#10（`glob`，dev-only）已 dismiss：jest 需要 `glob ^13`，修補只在 14.x → 屆時重新評估。**2026-12-06 新增 #16（infra）、#18（services）**：`glob` ≤ 14.0.5 都受影響、公告沒有修補版本 → Dependabot 的安全更新 job 每次 push 都失敗（不影響 CI／部署）；12-07 dismiss（Risk is tolerable：dev-only、jest 測試覆蓋率工具鏈） |
+| aws-cdk-lib 改打包 minimatch ≥ 11.0.10 後 | Dependabot 警示 #17（`minimatch`，Low，infra）：是 `aws-cdk-lib` **內部打包**的那一份（lockfile `inBundle: true`，11.0.9），npm `overrides` 改不到 → #106 被 Dependabot 以「不能再更新」關閉；只在 `cdk synth`（CI、本機）使用、不打包進 Lambda、比對樣式都是自己寫的 → 12-07 dismiss（Risk is tolerable）。之後 aws-cdk-lib 的 Dependabot PR 合併時確認內部版本。另：infra 頂層的 minimatch（dev）仍是 11.0.9（services 是 11.0.10，#107），不影響執行環境 |
 | P2 | 下一步：P2d IFTSTA（D12）→ 採購分析 P2e–P2f（docs/05；`procurement-dlq`）；curate 工作流（Athena UNLOAD，D3）在 P2e 第一個使用者出現時建立 |
 | ✅ 2026-11-23 | P2b-spike 前置：aisstream API key（本人以 GitHub 登入建立）存 Dev SSM SecureString `/brewline/dev/ais/api-key`（資料層 CMK、Standard、版本 1）；正向 Dev Admin 解密長度正確（不印值）；反向 Developer `--with-decryption` → `kms:Decrypt … no identity-based policy allows`（不解密看得到名稱） |
 | ✅ 2026-11-26 | Developer 許可集加 `AlarmsReadOnly`（`cloudwatch:DescribeAlarms`／`DescribeAlarmHistory`，台北限定，§3） |
@@ -1318,7 +1320,7 @@ P2c 是 P2b 海運資料的**只讀消費者**：投影函數多讀貨運資料�
 | ✅ 2026-11-23 | us-east-1 的預設 VPC（Dev、Prod）刪除（§9） |
 | ✅ 2026-11-20 | 告警額度：免費 10 個是**全組織**共用（§5）→ ADR-030 D9 修訂（每環境 ≤ 13、告警費 ≤ USD 2／月，**不合併 DLQ**）；目前組織合計 22（Dev 11、Prod 11、管理帳號 0） |
 | ✅ 2026-11-18 | Developer 許可集加上 `ssm:PutParameter`（只限 `/brewline/dev/simulator/state`），Developer 可在 Dev 切換模擬器開關（§3） |
-| ✅ 2026-11-18 | Dependabot 安全警示 2 筆（`minimatch` < 11.0.1，Moderate，只在測試／synth 工具鏈）：PR #63 以 npm `overrides` 升到 11.0.9；`aws-cdk-lib` 內部打包（bundleDependencies）的一份要等新版 |
+| ✅ 2026-11-18 | Dependabot 安全警示 2 筆（`minimatch` < 11.0.1，Moderate，只在測試／synth 工具鏈）：PR #63 以 npm `overrides` 升到 11.0.9；`aws-cdk-lib` 內部打包（bundleDependencies）的一份要等新版 → **2026-12-07 #96（aws-cdk-lib 2.278.0）把內部那份從 10.2.6 升到 11.0.9** |
 | ✅ 2026-11-17 | D7②：`scp-budget-lockdown` 加上 `cognito-idp:AdminInitiateAuth`，掛 Dev OU 實測後移除（§4.4） |
 | nodejs26.x GA 後（預計 2026-11 底） | 評估 Lambda 升級到 Node 26（本機、CI、`Runtime`），移除 `LATEST_RUNTIME_ACK`（ADR-023 修訂） |
 | P3 | OIDC 角色改由 `infra/landing-zone` app 管理（`cdk import`；先確認資源類型支援 import）（2026-11-19 由 P1 移到 P3 強化） |
@@ -1352,4 +1354,7 @@ P2c 是 P2b 海運資料的**只讀消費者**：投影函數多讀貨運資料�
 - API 回傳的時間（Security Hub `UpdatedAt`、Cost Explorer 日期、日誌時間戳）是 **UTC**；和台北時間比較前先 +8 小時。
 - Lambda 非同步呼叫失敗送到 DLQ 的訊息：`requestContext.functionArn`（哪個函數）、`condition`（`RetriesExhausted`）、`responsePayload.errorMessage`；共用 DLQ 清空前用「總數對得上＋抽樣這些欄位」確認來源，抽樣加 `--visibility-timeout 0`。
 - Cost Explorer：同一服務要依 `USAGE_TYPE` 拆開（免費用量也算在 UsageQuantity）；試用期內金額是 0，要看用量推估；最近 1–2 天資料會延遲。
+- Dependabot PR 落後 `main` 時：用 REST `gh api -X PUT repos/<owner>/<repo>/pulls/<n>/update-branch -f expected_head_sha=<head>`（把 `main` 合進分支並重跑 checks；squash merge 不受合併 commit 影響）。用 API 留言 `@dependabot rebase` 可能被改寫而不生效（2026-12-06）。
+- 執行期依賴（Powertools、aws-sdk）部署後的健康檢查：等下一個整點（模擬器 `:05`）→ ① `describe-alarms --alarm-name-prefix brewline-<env>-` 全部 `OK`；② `filter-log-events --filter-pattern '{ $.level = "ERROR" }'` 筆數 0；③ `{ $.message = "simulated hour" }` 的摘要違規 0。Powertools 的 JSON 日誌**不要用全文搜尋**：`?violation` 會比對到正常的 `"violation":0`；JSON 日誌格式下平台紀錄是 `platform.report`，沒有純文字 `REPORT`（2026-12-07）。
+- 被 Reject 的 Prod 部署在 Actions 清單顯示為 failure（0 個步驟執行），`GET …/actions/runs/<id>/approvals` 會顯示 `rejected`。
 - 主控台中文翻譯對照：Trail＝線索、Sample findings＝問題清單範本、Configuration＝組態、Central configuration＝中央組態。
