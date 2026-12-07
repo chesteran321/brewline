@@ -182,6 +182,15 @@ export class EventsStack extends Stack {
           eventName: lambda.FilterRule.isEqual('MODIFY'),
           dynamodb: { NewImage: { entity: { S: lambda.FilterRule.isEqual('Shipment') } } },
         }),
+        // P2d（D6，Outbox）：IFTSTA 解析器寫入的 quarantined 檔案標記 → EdiParseFailed。
+        // 注意：每個事件來源對應預設最多 5 條過濾（可申請到 10）→ 這是第 5 條；再新增前先合併或申請配額。
+        // Quarantined EDI file markers → EdiParseFailed. This is filter 5 of the default limit of 5 per mapping.
+        lambda.FilterCriteria.filter({
+          eventName: lambda.FilterRule.isEqual('INSERT'),
+          dynamodb: {
+            NewImage: { entity: { S: lambda.FilterRule.isEqual('EdiFile') }, outcome: { S: lambda.FilterRule.isEqual('quarantined') } },
+          },
+        }),
       ],
     });
     // 建立對應時 Lambda 會檢查角色能否讀 stream → 先建好政策 / The mapping validates stream permissions on create.

@@ -74,6 +74,11 @@ describe.each(['dev', 'prod'] as const)('LakeStack (%s)', (envName) => {
     expect(r.curated).toMatchObject({ Prefix: 'curated/', ExpirationInDays: 730 });
     expect(r.analytics).toMatchObject({ Prefix: 'analytics/', ExpirationInDays: 730 });
     expect(r.quarantine).toMatchObject({ Prefix: 'quarantine/', ExpirationInDays: 90 });
+    // P2d（H5）：IFTSTA；Dev＝Prod、不轉層 / IFTSTA prefixes, same in both environments, no tiering.
+    expect(r['edi-archive']).toMatchObject({ Prefix: 'edi/archive/', ExpirationInDays: 365 });
+    expect(r['edi-quarantine']).toMatchObject({ Prefix: 'edi/quarantine/', ExpirationInDays: 90 });
+    expect(r['edi-inbound']).toMatchObject({ Prefix: 'edi/inbound/', ExpirationInDays: 14 });
+    for (const id of ['edi-archive', 'edi-quarantine', 'edi-inbound']) expect(r[id]!.Transitions).toBeUndefined();
     // 所有前綴（沒有 Prefix）/ All prefixes.
     expect(r['noncurrent-and-multipart']).toMatchObject({ NoncurrentVersionExpiration: { NoncurrentDays: 30 }, AbortIncompleteMultipartUpload: { DaysAfterInitiation: 7 } });
     expect(r['noncurrent-and-multipart']!.Prefix).toBeUndefined();

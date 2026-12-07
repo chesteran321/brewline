@@ -15,6 +15,7 @@ import type { DynamoDBRecord } from 'aws-lambda';
  * | RoastBatchRecalled  | MODIFY，entity = RoastBatch，第一次出現 recall（S2c）                    |
  * | VesselDeparted      | MODIFY，entity = Shipment，status PLANNED → DEPARTED（P2b-2，source `brewline.shipment`） |
  * | VesselArrived       | MODIFY，entity = Shipment，status DEPARTED → ARRIVED（P2b-2）            |
+ * | EdiParseFailed      | INSERT，entity = EdiFile，outcome = quarantined（P2d，source `brewline.shipment`） |
  *
  * detail 一律白名單：不含 created_by（使用者 sub）、pk／sk、冪等鍵。模擬器的訂單另有 `synthetic: true`。
  * Details are allow-listed: never the user's sub, keys, or idempotency key.
@@ -32,7 +33,8 @@ export type DetailType =
   | 'RoastBatchRoasted'
   | 'RoastBatchRecalled'
   | 'VesselDeparted'
-  | 'VesselArrived';
+  | 'VesselArrived'
+  | 'EdiParseFailed';
 
 export interface DomainEvent {
   readonly source: string;
@@ -142,6 +144,22 @@ export function toDomainEvent(record: DynamoDBRecord): DomainEvent | undefined {
       return { source: SHIPMENT_EVENT_SOURCE, detailType: 'VesselArrived', time, detail: { ...base, ...ship, at: str(now.ata) } };
     }
     return undefined;
+  }
+
+  // P2d（D6）：解析器只寫 quarantined 標記，通知由 Streams 發布（Outbox）。detail 白名單：原因代碼、檔案雜湊前 12 碼；
+  // 不含貨運 ID、貨櫃號、訂艙號、船 ID、檔案內容 / Allow-listed: reason code and a hash prefix, never identifiers.
+  if (now?.entity === 'EdiFile' && record.eventName === 'INSERT' && now.outcome === 'quarantined') {
+    const pk = str(now.pk);
+    const reason = str(now.reason);
+    const hash = pk?.startsWith('EDIFILE#') ? pk.slice('EDIFILE#'.length) : undefined;
+    if (!reason || !hash || !/^[0-9a-f]{64}$/.test(hash)) return undefined;
+    return {
+      source: SHIPMENT_EVENT_SOURCE,
+      detailType: 'EdiParseFailed',
+      time,
+      // synthetic 一律帶 true／false：通知的 input transformer 需要這個欄位存在 / Always present for the input transformer.
+      detail: { ...base, reason, file: hash.slice(0, 12), synthetic: now.synthetic === true },
+    };
   }
 
   if (record.eventName === 'MODIFY' && now?.sk === 'STOCK' && old) {

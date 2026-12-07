@@ -23,6 +23,7 @@ import {
   vesselPk,
   vesselVoyEdgeSk,
 } from './model';
+import { DcsaEquipmentEvent, EquipmentEventItemSchema } from './edi/model';
 import { ShipmentSeeds, routeForLot, seeds } from './seeds';
 
 /**
@@ -51,9 +52,13 @@ export type CreateShipmentResult =
   | { readonly kind: 'conflict' }
   | { readonly kind: 'busy' };
 
+/** DCSA T&T 2.2.0 事件：運輸事件（P2b 偵測器）＋設備事件（P2d IFTSTA）/ Transport and equipment events. */
+export type ShipmentEvent = DcsaTransportEvent | DcsaEquipmentEvent;
+
 export interface ShipmentDetail {
   readonly shipment: ShipmentItem;
-  readonly events: DcsaTransportEvent[];
+  /** 依 eventDateTime 排序（同時間以 eventType、eventID 決定）/ Sorted by time, then type, then id. */
+  readonly events: ShipmentEvent[];
   readonly track: Array<[number, number, string]>;
 }
 
@@ -173,7 +178,7 @@ export class ShipmentRepo {
       start = out.LastEvaluatedKey;
     } while (start && items.length < 500);
     let shipment: ShipmentItem | undefined;
-    const events: DcsaTransportEvent[] = [];
+    const events: ShipmentEvent[] = [];
     let track: Array<[number, number, string]> = [];
     for (const raw of items) {
       const m = ShipmentItemSchema.safeParse(raw);
@@ -186,11 +191,19 @@ export class ShipmentRepo {
         events.push(e.data.event);
         continue;
       }
+      // P2d：設備事件只回 DCSA 物件，不回 received_at／source_file／late（R3）/ Only the DCSA object is returned.
+      const q = EquipmentEventItemSchema.safeParse(raw);
+      if (q.success) {
+        events.push(q.data.event);
+        continue;
+      }
       const t = TrackItemSchema.safeParse(raw);
       if (t.success) track = t.data.points;
     }
     if (!shipment) return undefined;
-    events.sort((a, b) => a.eventDateTime.localeCompare(b.eventDateTime));
+    events.sort(
+      (a, b) => a.eventDateTime.localeCompare(b.eventDateTime) || a.eventType.localeCompare(b.eventType) || a.eventID.localeCompare(b.eventID),
+    );
     return { shipment, events, track };
   }
 

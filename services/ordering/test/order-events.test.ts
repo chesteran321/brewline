@@ -113,6 +113,28 @@ describe('toDomainEvent', () => {
     expect(toDomainEvent(rec('MODIFY', ship('ARRIVED', { ata: 'b' }), ship('PLANNED')))).toBeUndefined();
     expect(toDomainEvent(rec('MODIFY', ship('DEPARTED'), ship('PLANNED')))).toBeUndefined();
   });
+  const ediFile = (outcome: string, extra: object = {}) => ({
+    pk: `EDIFILE#${'ab12'.repeat(16)}`, sk: 'META', entity: 'EdiFile', outcome, received_at: '2026-12-18T15:20:00Z', expires_at: 1,
+    shipment_id: `sh_${'3'.repeat(26)}`, event_ids: ['00000000-0000-8000-8000-000000000000'], ...extra,
+  });
+  test('EDI quarantine marker INSERT → EdiParseFailed (P2d) with reason and hash prefix only', () => {
+    const e = toDomainEvent(rec('INSERT', ediFile('quarantined', { reason: 'unsupported_status', synthetic: true })))!;
+    expect(e).toEqual({
+      source: 'brewline.shipment',
+      detailType: 'EdiParseFailed',
+      time: expect.any(Date),
+      detail: { event_id: expect.any(String), occurred_at: expect.any(String), reason: 'unsupported_status', file: 'ab12ab12ab12', synthetic: true },
+    });
+    const json = JSON.stringify(e.detail);
+    for (const f of ['sh_', 'EDIFILE#', 'DMQU', 'BLDEMO', '00000000-']) expect(json).not.toContain(f);
+    expect(toDomainEvent(rec('INSERT', ediFile('quarantined', { reason: 'syntax_error' })))!.detail.synthetic).toBe(false);
+    // 反向：成功的檔、修改、刪除（TTL）、缺原因、pk 不是雜湊 → 不發 / Negative cases.
+    expect(toDomainEvent(rec('INSERT', ediFile('archived')))).toBeUndefined();
+    expect(toDomainEvent(rec('MODIFY', ediFile('quarantined', { reason: 'x' }), ediFile('quarantined', { reason: 'x' })))).toBeUndefined();
+    expect(toDomainEvent(rec('REMOVE', undefined, ediFile('quarantined', { reason: 'x' })))).toBeUndefined();
+    expect(toDomainEvent(rec('INSERT', ediFile('quarantined')))).toBeUndefined();
+    expect(toDomainEvent(rec('INSERT', ediFile('quarantined', { reason: 'x', pk: 'EDIFILE#not-a-hash' })))).toBeUndefined();
+  });
   test('order events keep source brewline.ordering', () => {
     expect(toDomainEvent(rec('INSERT', order('CREATED')))!.source).toBe('brewline.ordering');
   });

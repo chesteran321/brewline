@@ -2,10 +2,11 @@ import { App, Tags, Validations } from 'aws-cdk-lib';
 import { Annotations, Match, Template } from 'aws-cdk-lib/assertions';
 import { AwsSolutionsChecks } from 'cdk-nag';
 import { EDGE_ATTRIBUTES } from '../../../services/shipment/src/edge-attributes';
+import { EDI_WRITE_ATTRIBUTES } from '../../../services/shipment/src/edi/attributes';
 import { LambdaGuardrailsChecker } from '../lib/aspects/lambda-guardrails';
 import { applyStandardTags, RequiredTagsChecker } from '../lib/aspects/required-tags';
 import { ENVIRONMENTS, EnvName } from '../lib/config';
-import { POSITIONS_PREFIX, ShipmentStack } from '../lib/stacks/shipment-stack';
+import { EDI_ARCHIVE_PREFIX, EDI_INBOUND_PREFIX, EDI_QUARANTINE_PREFIX, POSITIONS_PREFIX, ShipmentStack } from '../lib/stacks/shipment-stack';
 
 function build(envName: EnvName) {
   const app = new App({ context: { 'aws:cdk:bundling-stacks': [] } });
@@ -21,10 +22,14 @@ function build(envName: EnvName) {
   return { app, stack, t: Template.fromStack(stack) };
 }
 type Stmt = { Sid?: string; Effect: string; Action: string | string[]; Resource: unknown; Condition?: Record<string, Record<string, unknown>> };
-const statements = (t: Template): Stmt[] =>
-  Object.values(t.findResources('AWS::IAM::Policy')).flatMap((p) => p.Properties.PolicyDocument.Statement as Stmt[]);
-const sid = (t: Template, id: string) => statements(t).find((s) => s.Sid === id)!;
-const acts = (t: Template) => statements(t).flatMap((s) => ([] as string[]).concat(s.Action));
+/** 某個角色的政策（以 logical ID 前綴區分：VoyageDetectorRole／EdiParserRole）/ Statements of one role's policy. */
+const statements = (t: Template, role = 'VoyageDetectorRole'): Stmt[] =>
+  Object.entries(t.findResources('AWS::IAM::Policy'))
+    .filter(([id]) => id.startsWith(role))
+    .flatMap(([, p]) => p.Properties.PolicyDocument.Statement as Stmt[]);
+const sid = (t: Template, id: string, role?: string) => statements(t, role).find((s) => s.Sid === id)!;
+const acts = (t: Template, role?: string) => statements(t, role).flatMap((s) => ([] as string[]).concat(s.Action));
+const ruleNamed = (t: Template, name: string) => Object.values(t.findResources('AWS::Events::Rule')).find((r) => r.Properties.Name === name)!.Properties;
 
 describe.each(['dev', 'prod'] as const)('ShipmentStack (%s)', (envName) => {
   const { app, stack, t } = build(envName);
@@ -46,10 +51,7 @@ describe.each(['dev', 'prod'] as const)('ShipmentStack (%s)', (envName) => {
   });
 
   test('rule on the DEFAULT bus: aws.s3 Object Created, lake bucket, raw/positions/ prefix; retries 3 / 2 h, DLQ', () => {
-    const rules = Object.values(t.findResources('AWS::Events::Rule'));
-    expect(rules).toHaveLength(1);
-    const r = rules[0]!.Properties;
-    expect(r.Name).toBe(`brewline-${envName}-shipment-positions`);
+    const r = ruleNamed(t, `brewline-${envName}-shipment-positions`);
     expect(r.EventBusName).toBeUndefined(); // 預設 bus / default bus (S3 events only go there)
     expect(r.EventPattern.source).toEqual(['aws.s3']);
     expect(r.EventPattern['detail-type']).toEqual(['Object Created']);
@@ -113,11 +115,97 @@ describe.each(['dev', 'prod'] as const)('ShipmentStack (%s)', (envName) => {
     });
   });
 
-  test('three SSM parameters under /brewline/<env>/shipment/ and no CloudFormation exports', () => {
+  test('four SSM parameters under /brewline/<env>/shipment/ and no CloudFormation exports', () => {
     const names = Object.values(t.findResources('AWS::SSM::Parameter')).map((p) => p.Properties.Name).sort();
-    expect(names).toEqual(['detector-function-name', 'dlq-arn', 'dlq-url'].map((n) => `/brewline/${envName}/shipment/${n}`));
+    expect(names).toEqual(['detector-function-name', 'dlq-arn', 'dlq-url', 'edi-parser-function-name'].map((n) => `/brewline/${envName}/shipment/${n}`));
     const outputs = t.toJSON().Outputs as Record<string, { Export?: unknown }>;
     expect(Object.values(outputs).every((o) => o.Export === undefined)).toBe(true);
+  });
+
+  // --- P2d IFTSTA ---
+  test('parser: standard function, concurrency 1, env from SSM, async retries 2 → shipment-dlq', () => {
+    t.hasResourceProperties('AWS::Lambda::Function', {
+      FunctionName: `brewline-${envName}-shipment-edi-parser`,
+      Runtime: 'nodejs24.x',
+      Architectures: ['arm64'],
+      ReservedConcurrentExecutions: 1,
+      Timeout: 60,
+      Environment: { Variables: Match.objectLike({ TABLE_NAME: { Ref: Match.stringLikeRegexp('tablename') }, LAKE_BUCKET: { Ref: Match.stringLikeRegexp('lakebucketname') } }) },
+    });
+    const configs = Object.values(t.findResources('AWS::Lambda::EventInvokeConfig')).map((c) => c.Properties);
+    expect(configs).toHaveLength(2);
+    for (const c of configs) expect(c).toMatchObject({ MaximumRetryAttempts: 2, DestinationConfig: { OnFailure: { Destination: { 'Fn::GetAtt': [expect.stringMatching(/^Dlq/), 'Arn'] } } } });
+  });
+
+  test('edi-inbound rule on the DEFAULT bus: aws.s3 Object Created, lake bucket, edi/inbound/ only; retries 3 / 2 h, DLQ', () => {
+    const r = ruleNamed(t, `brewline-${envName}-shipment-edi-inbound`);
+    expect(r.EventBusName).toBeUndefined();
+    expect(r.EventPattern).toMatchObject({ source: ['aws.s3'], 'detail-type': ['Object Created'] });
+    expect(JSON.stringify(r.EventPattern.detail.bucket.name)).toContain('lakebucketname');
+    expect(r.EventPattern.detail.object.key).toEqual([{ prefix: EDI_INBOUND_PREFIX }]);
+    expect(r.Targets).toHaveLength(1);
+    expect(r.Targets[0]).toMatchObject({
+      Arn: { 'Fn::GetAtt': [expect.stringMatching(/^EdiParserFunction/), 'Arn'] },
+      RetryPolicy: { MaximumRetryAttempts: 3, MaximumEventAgeInSeconds: 7200 },
+      DeadLetterConfig: { Arn: { 'Fn::GetAtt': [expect.stringMatching(/^Dlq/), 'Arn'] } },
+    });
+  });
+
+  test('EdiParseFailed rule on the brewline bus → ops topic with a readable message, DLQ = shipment-dlq', () => {
+    const r = ruleNamed(t, `brewline-${envName}-edi-parse-failed`);
+    expect(JSON.stringify(r.EventBusName)).toContain('eventsbusarn');
+    expect(r.EventPattern).toEqual({ source: ['brewline.shipment'], 'detail-type': ['EdiParseFailed'] });
+    expect(r.Targets).toHaveLength(1);
+    const target = r.Targets[0];
+    expect(JSON.stringify(target.Arn)).toContain('opsalertstopicarn');
+    expect(target.DeadLetterConfig.Arn).toEqual({ 'Fn::GetAtt': [expect.stringMatching(/^Dlq/), 'Arn'] });
+    expect(target.InputTransformer.InputPathsMap).toEqual({
+      'detail-reason': '$.detail.reason',
+      'detail-file': '$.detail.file',
+      'detail-synthetic': '$.detail.synthetic',
+      'detail-occurred_at': '$.detail.occurred_at',
+    });
+    expect(target.InputTransformer.InputTemplate).toContain('EDI parse failed');
+  });
+
+  test('parser IAM: read/delete inbound, write archive/quarantine, list inbound only; KMS via S3 and DynamoDB; GetItem/PutItem on SHIP#/EDIFILE# with attribute allow-list; nothing else', () => {
+    const P = 'EdiParserRole';
+    const res = (id: string) => JSON.stringify(sid(t, id, P).Resource);
+    expect(sid(t, 'ReadInbound', P).Action).toBe('s3:GetObject');
+    expect(res('ReadInbound')).toContain(`/${EDI_INBOUND_PREFIX}*`);
+    expect(sid(t, 'DeleteInbound', P).Action).toBe('s3:DeleteObject');
+    expect(res('DeleteInbound')).toContain(`/${EDI_INBOUND_PREFIX}*`);
+    expect(sid(t, 'WriteArchiveQuarantine', P).Action).toBe('s3:PutObject');
+    expect(res('WriteArchiveQuarantine')).toContain(`/${EDI_ARCHIVE_PREFIX}*`);
+    expect(res('WriteArchiveQuarantine')).toContain(`/${EDI_QUARANTINE_PREFIX}*`);
+    expect(res('WriteArchiveQuarantine')).not.toContain(EDI_INBOUND_PREFIX);
+    expect(sid(t, 'ListInbound', P)).toMatchObject({ Action: 's3:ListBucket', Condition: { StringLike: { 's3:prefix': [`${EDI_INBOUND_PREFIX}*`] } } });
+    expect(sid(t, 'KmsViaS3', P).Condition!.StringEquals).toMatchObject({ 'kms:ViaService': 's3.ap-east-2.amazonaws.com' });
+    expect(JSON.stringify(sid(t, 'KmsViaS3', P).Condition)).toContain('lakebucketarn');
+    expect(sid(t, 'ReadShipmentAndMarker', P)).toMatchObject({
+      Action: 'dynamodb:GetItem',
+      Condition: { 'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['SHIP#*', 'EDIFILE#*'] } },
+    });
+    expect(sid(t, 'WriteEventAndMarker', P)).toMatchObject({
+      Action: 'dynamodb:PutItem',
+      Condition: {
+        'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['SHIP#*', 'EDIFILE#*'] },
+        'ForAllValues:StringEquals': { 'dynamodb:Attributes': [...EDI_WRITE_ATTRIBUTES] },
+      },
+    });
+    expect(sid(t, 'KmsViaDynamoDB', P).Condition!.StringEquals).toEqual({ 'kms:ViaService': 'dynamodb.ap-east-2.amazonaws.com' });
+    expect(sid(t, 'DenyScan', P)).toMatchObject({ Effect: 'Deny', Action: 'dynamodb:Scan' });
+    const a = acts(t, P);
+    for (const x of ['dynamodb:UpdateItem', 'dynamodb:DeleteItem', 'dynamodb:Query', 'dynamodb:BatchWriteItem', 'dynamodb:BatchGetItem', 'events:PutEvents', 'sns:Publish', 'states:StartExecution', 'sts:AssumeRole']) {
+      expect(a).not.toContain(x);
+    }
+    expect(a.filter((x) => x.endsWith('*'))).toEqual([]);
+  });
+
+  test('P2d adds no alarm, no state machine and no Glue resource', () => {
+    expect(Object.keys(t.findResources('AWS::CloudWatch::Alarm'))).toHaveLength(1);
+    expect(Object.keys(t.findResources('AWS::StepFunctions::StateMachine'))).toHaveLength(0);
+    expect(Object.keys(t.findResources('AWS::Glue::Table'))).toHaveLength(1);
   });
 
   test('passes cdk-nag, tags and Lambda guardrails', () => {

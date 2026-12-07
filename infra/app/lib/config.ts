@@ -71,6 +71,8 @@ export interface LambdaSettings {
     readonly traceProjector: number;
     /** 航次偵測（P2b-2；1 = 依序處理位置檔，同一艘船不會被兩個檔案同時更新）/ Voyage detector (1 = files in sequence). */
     readonly voyageDetector: number;
+    /** IFTSTA 解析（P2d；1 = 依序處理，限制 Dev 注入時的突發量）/ IFTSTA parser (1 = files in sequence). */
+    readonly ediParser: number;
   };
 }
 
@@ -239,7 +241,7 @@ export const ENVIRONMENTS: Record<EnvName, BrewlineEnv> = {
     },
     lambda: {
       logRetentionDays: 7, // COST-007
-      reservedConcurrency: { preTokenGeneration: 5, api: 5, customResource: 1, streamPublisher: 2, notifier: 1, replenish: 2, simulator: 1, traceProjector: 2, voyageDetector: 1 },
+      reservedConcurrency: { preTokenGeneration: 5, api: 5, customResource: 1, streamPublisher: 2, notifier: 1, replenish: 2, simulator: 1, traceProjector: 2, voyageDetector: 1, ediParser: 1 },
     },
     api: {
       throttleRateLimit: 10,
@@ -308,7 +310,7 @@ export const ENVIRONMENTS: Record<EnvName, BrewlineEnv> = {
     },
     lambda: {
       logRetentionDays: 30, // COST-007
-      reservedConcurrency: { preTokenGeneration: 10, api: 10, customResource: 1, streamPublisher: 2, notifier: 1, replenish: 2, simulator: 1, traceProjector: 2, voyageDetector: 1 },
+      reservedConcurrency: { preTokenGeneration: 10, api: 10, customResource: 1, streamPublisher: 2, notifier: 1, replenish: 2, simulator: 1, traceProjector: 2, voyageDetector: 1, ediParser: 1 },
     },
     api: {
       throttleRateLimit: 50,

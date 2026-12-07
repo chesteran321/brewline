@@ -56,7 +56,10 @@ describe.each(['dev', 'prod'] as const)('EventsStack (%s)', (envName) => {
       { eventName: ['MODIFY'], dynamodb: { Keys: { sk: { S: ['STOCK'] } } } },
       { eventName: ['MODIFY'], dynamodb: { NewImage: { entity: { S: ['RoastBatch'] } } } },
       { eventName: ['MODIFY'], dynamodb: { NewImage: { entity: { S: ['Shipment'] } } } },
+      { eventName: ['INSERT'], dynamodb: { NewImage: { entity: { S: ['EdiFile'] }, outcome: { S: ['quarantined'] } } } },
     ]);
+    // 每個事件來源對應預設最多 5 條過濾（可申請到 10）/ Default quota: 5 filters per event source mapping.
+    expect(patterns.length).toBeLessThanOrEqual(5);
     // 政策先建立，對應才建立 / The policy exists before the mapping.
     expect(m.DependsOn!.some((d) => d.includes('DefaultPolicy'))).toBe(true);
   });
