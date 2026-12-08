@@ -53,6 +53,8 @@ export class SimulatorStack extends Stack {
   /** P2b-2（E4）：每 30 分，避開整點 :05 的下單輪 / Every 30 minutes, clear of the :05 order run. */
   public static readonly VOYAGES_SCHEDULE_EXPRESSION = 'cron(20,50 * * * ? *)';
   public static readonly POSITIONS_PREFIX = 'raw/positions/source=sim/';
+  /** P2d-2：模擬 IFTSTA 的入口（解析器只讀這裡）/ Inbound prefix for simulated IFTSTA files. */
+  public static readonly EDI_INBOUND_PREFIX = 'edi/inbound/';
 
   constructor(scope: Construct, id: string, props: SimulatorStackProps) {
     super(scope, id, props);
@@ -187,6 +189,11 @@ export class SimulatorStack extends Stack {
     runFn.role.addToPolicy(
       new iam.PolicyStatement({ sid: 'WriteSimulatedPositions', actions: ['s3:PutObject'], resources: [`${lakeBucketArn}/${SimulatorStack.POSITIONS_PREFIX}*`] }),
     );
+    // P2d-2（D3）：只能寫 edi/inbound/*（不能讀、刪，不能寫 archive／quarantine）；KMS 條件同上。
+    // Write edi/inbound/* only (no read/delete, no archive/quarantine); same KMS statement.
+    runFn.role.addToPolicy(
+      new iam.PolicyStatement({ sid: 'WriteSimulatedEdi', actions: ['s3:PutObject'], resources: [`${lakeBucketArn}/${SimulatorStack.EDI_INBOUND_PREFIX}*`] }),
+    );
     runFn.role.addToPolicy(
       new iam.PolicyStatement({
         sid: 'EncryptPositionsViaS3',
@@ -198,6 +205,10 @@ export class SimulatorStack extends Stack {
     Validations.of(runFn.role).acknowledge({
       id: `AwsSolutions-IAM5[Resource::<SsmParameterValuebrewline${envName}lakebucketarnC96584B6F00A464EAD1953AFF4B05118Parameter>/${SimulatorStack.POSITIONS_PREFIX}*]`,
       reason: 'One object per 30-minute window under raw/positions/source=sim/; keys are dated, so the prefix cannot be narrower.',
+    });
+    Validations.of(runFn.role).acknowledge({
+      id: `AwsSolutions-IAM5[Resource::<SsmParameterValuebrewline${envName}lakebucketarnC96584B6F00A464EAD1953AFF4B05118Parameter>/${SimulatorStack.EDI_INBOUND_PREFIX}*]`,
+      reason: 'One IFTSTA file per equipment event under edi/inbound/; keys are dated and content-hashed, so the prefix cannot be narrower.',
     });
 
     // --- 4) DLQ ---
@@ -257,7 +268,7 @@ export class SimulatorStack extends Stack {
     const voyages = new scheduler.CfnSchedule(this, 'VoyagesSchedule', {
       name: `brewline-${envName}-simulator-voyages`,
       groupName,
-      description: 'Simulated vessel positions every 30 minutes (raw/positions/source=sim/); the run function checks the SSM state first',
+      description: 'Simulated vessel positions and IFTSTA files every 30 minutes (raw/positions/source=sim/, edi/inbound/); the run function checks the SSM state first',
       scheduleExpression: SimulatorStack.VOYAGES_SCHEDULE_EXPRESSION,
       scheduleExpressionTimezone: SimulatorStack.SCHEDULE_TIMEZONE,
       flexibleTimeWindow: { mode: 'OFF' },

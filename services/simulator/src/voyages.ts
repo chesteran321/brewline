@@ -145,7 +145,7 @@ export function shipmentsDeparting(seed: string, s: VoyageSettings, fromMs: numb
 }
 
 /** 最長航程（真實時間）＋停泊：往前找多遠才不會漏掉仍在海上的船 / Longest voyage plus dwell, for look-back windows. */
-function maxLifetimeMs(s: VoyageSettings, sd: ShipmentSeeds): number {
+export function maxLifetimeMs(s: VoyageSettings, sd: ShipmentSeeds): number {
   const longest = Math.max(...plannableLots(sd).map((l) => l.route.path.lengthKm));
   return ((longest / knotsToKmh(SPEED_KN.min)) * HOUR_MS) / s.timeScale + 2 * DWELL_MS;
 }

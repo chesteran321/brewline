@@ -105,6 +105,15 @@ export interface SimulatorSettings {
    * Simulated voyages: Dev ×24, Prod real time; nothing booked before startDate (no backfill). P2b-1: dry run only.
    */
   readonly voyages: { readonly timeScale: number; readonly startDate: string };
+  /**
+   * 模擬 IFTSTA（P2d-2，規格 §4.5、D7）：startDate（UTC）之前的事件不產生（不回補）；異常比例每項 0–0.1。
+   * Dev 用 docs/07 預設比例、Prod 全 0（R1）。**開始產生後不要改事件偏移量或比例**（同一時間窗內容會改變）。
+   * Simulated IFTSTA: no events before startDate (UTC); fault rates 0–0.1 (Dev: docs/07 defaults, Prod: all 0).
+   */
+  readonly edi: {
+    readonly startDate: string;
+    readonly faults: { readonly duplicate: number; readonly outOfOrder: number; readonly malformed: number; readonly late: number };
+  };
 }
 
 /**
@@ -264,6 +273,7 @@ export const ENVIRONMENTS: Record<EnvName, BrewlineEnv> = {
       activationStartMonth: '2026-11',
       retainOnDelete: false,
       voyages: { timeScale: 24, startDate: '2026-11-23' }, // E9：Dev ×24
+      edi: { startDate: '2026-12-09', faults: { duplicate: 0.03, outOfOrder: 0.02, malformed: 0.01, late: 0.01 } }, // R1：docs/07 預設
     },
     mail: {
       domain: 'dev.brewline-demo.click',
@@ -333,6 +343,7 @@ export const ENVIRONMENTS: Record<EnvName, BrewlineEnv> = {
       activationStartMonth: '2026-11',
       retainOnDelete: true,
       voyages: { timeScale: 1, startDate: '2026-11-23' }, // E12：不回補 / no backfill
+      edi: { startDate: '2026-12-09', faults: { duplicate: 0, outOfOrder: 0, malformed: 0, late: 0 } }, // R1：Prod 不注入
     },
     mail: {
       domain: 'brewline-demo.click',

@@ -3,7 +3,8 @@ import { GetParameterCommand, SSMClient } from '@aws-sdk/client-ssm';
 import { mockClient } from 'aws-sdk-client-mock';
 import { SimulatorConfig } from '../src/config';
 import { HOURS, planDay, planHour } from '../src/generator';
-import { PACE_MS, SEED_PRODUCT_IDS, handler, setDepsForTesting } from '../src/run';
+import { PACE_MS, SEED_PRODUCT_IDS, handler, logger, setDepsForTesting } from '../src/run';
+import { ediDryRun, ediFilesForWindow } from '../src/edi';
 import { ROASTER_USERNAME, simUsers } from '../src/tenants';
 import { gunzipSync } from 'node:zlib';
 import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
@@ -370,5 +371,111 @@ describe('P2b-2 segments', () => {
     setDepsForTesting({ shipmentSeeds: provisional });
     await expect(handler({ segment: 'shipments' })).rejects.toThrow(/provisional/);
     expect(reqs.filter((r) => r.path === '/admin/shipments')).toHaveLength(0);
+  });
+});
+
+// --- P2d-2：EDI 檔（positions 段）與 EDI dry-run / EDI files in the positions segment, and the EDI dry run ---
+describe('P2d-2 EDI', () => {
+  const s3m = mockClient(S3Client);
+  const voyages = { timeScale: 24, startDate: '2026-11-23' };
+  const edi = { startDate: '2026-12-09', faults: { duplicate: 0.03, outOfOrder: 0.02, malformed: 0.01, late: 0.01 } };
+  const cfgE = { ...CONFIG, voyages, edi };
+  const win = 30 * 60_000;
+  // 找一個「上一個時間窗有 EDI 檔」的 :20 / A :20 tick whose previous window has EDI files.
+  const tick = (() => {
+    for (let t = Date.parse('2026-12-10T00:20:00Z'); ; t += win) {
+      const w = Math.floor(t / win) * win - win;
+      if (ediFilesForWindow(CONFIG.seed, voyages, edi, w, w + win).length > 0) return t;
+    }
+  })();
+  const logged: string[] = [];
+  beforeEach(() => {
+    s3m.reset();
+    s3m.on(PutObjectCommand).resolves({});
+    ssm.on(GetParameterCommand, { Name: '/c' }).resolves({ Parameter: { Value: JSON.stringify(cfgE) } });
+    process.env.LAKE_BUCKET = 'lake-bucket';
+    setDepsForTesting({ s3: new S3Client({ region: 'ap-east-2' }), shipmentSeeds: shipmentSeeds, now: () => new Date(tick) });
+    logged.length = 0;
+    jest.spyOn(logger, 'info').mockImplementation((...args: unknown[]) => void logged.push(JSON.stringify(args)));
+  });
+  afterEach(() => {
+    jest.restoreAllMocks();
+    delete process.env.LAKE_BUCKET;
+    setDepsForTesting({ now: () => NOW, shipmentSeeds: shipmentSeeds });
+  });
+
+  test('positions segment also writes the window\'s IFTSTA files to edi/inbound/ (keys and bytes = generator); no sign-in, no API', async () => {
+    state('running');
+    const w = Math.floor(tick / win) * win - win;
+    const expected = ediFilesForWindow(CONFIG.seed, voyages, edi, w, w + win);
+    const out = (await handler({ segment: 'positions' })) as any;
+    expect(out).toMatchObject({ outcome: 'positions', edi: { files: expected.length } });
+    const puts = s3m.commandCalls(PutObjectCommand).map((c) => c.args[0].input);
+    const ediPuts = puts.filter((p) => String(p.Key).startsWith('edi/'));
+    expect(ediPuts.map((p) => p.Key)).toEqual(expected.map((f) => f.key));
+    expect(ediPuts.map((p) => (p.Body as Buffer).toString('latin1'))).toEqual(expected.map((f) => f.body));
+    for (const p of ediPuts) {
+      expect(p.Bucket).toBe('lake-bucket');
+      expect(p.ServerSideEncryption).toBeUndefined();
+      expect(p.SSEKMSKeyId).toBeUndefined();
+    }
+    // 位置檔先寫 / The position file is written first.
+    expect(String(puts[0]!.Key)).toMatch(/^raw\/positions\/source=sim\//);
+    expect(cog.commandCalls(AdminInitiateAuthCommand)).toHaveLength(0);
+    expect(reqs).toHaveLength(0);
+    // 隱私：日誌只有數量 / Privacy: the log carries counts only.
+    const text = logged.join('\n');
+    for (const id of ['sh_', 'DMQU', 'BLDEMO', 'SIMV-', 'edi/inbound/']) expect(text).not.toContain(id);
+  });
+
+  test('re-running the same window writes the same keys and bytes (parser answers duplicate_file)', async () => {
+    state('running');
+    await handler({ segment: 'positions' });
+    const first = s3m.commandCalls(PutObjectCommand).map((c) => [c.args[0].input.Key, (c.args[0].input.Body as Buffer).toString('base64')]);
+    s3m.resetHistory();
+    await handler({ segment: 'positions' });
+    const second = s3m.commandCalls(PutObjectCommand).map((c) => [c.args[0].input.Key, (c.args[0].input.Body as Buffer).toString('base64')]);
+    expect(second).toEqual(first);
+  });
+
+  test('negative: no edi settings → no EDI files; paused → nothing; S3 failure on an EDI file → throws (run-errors alarm)', async () => {
+    state('running');
+    ssm.on(GetParameterCommand, { Name: '/c' }).resolves({ Parameter: { Value: JSON.stringify({ ...CONFIG, voyages }) } });
+    const out = (await handler({ segment: 'positions' })) as any;
+    expect(out.edi).toBeUndefined();
+    expect(s3m.commandCalls(PutObjectCommand).filter((c) => String(c.args[0].input.Key).startsWith('edi/'))).toHaveLength(0);
+    ssm.on(GetParameterCommand, { Name: '/c' }).resolves({ Parameter: { Value: JSON.stringify(cfgE) } });
+    s3m.resetHistory();
+    state('paused');
+    expect(await handler({ segment: 'positions' })).toEqual({ outcome: 'paused' });
+    expect(s3m.commandCalls(PutObjectCommand)).toHaveLength(0);
+    state('running');
+    s3m.on(PutObjectCommand).callsFake((input) => {
+      if (String(input.Key).startsWith('edi/')) throw new Error('AccessDenied');
+      return {};
+    });
+    await expect(handler({ segment: 'positions' })).rejects.toThrow(/AccessDenied/);
+  });
+
+  test('edi dry run: equals the local generator for a UTC day; no switch, no sign-in, no API, no S3; log has counts only', async () => {
+    state('paused'); // 不看開關 / ignores the switch
+    const out = (await handler({ edi: 'dryRun', date: '2026-12-12' })) as any;
+    expect(out).toEqual({ outcome: 'edi_dry_run', ...ediDryRun(CONFIG.seed, voyages, edi, '2026-12-12') });
+    expect(out.files.length).toBeGreaterThan(0);
+    expect(cog.commandCalls(AdminInitiateAuthCommand)).toHaveLength(0);
+    expect(reqs).toHaveLength(0);
+    expect(s3m.commandCalls(PutObjectCommand)).toHaveLength(0);
+    const text = logged.join('\n');
+    expect(text).toContain(out.hash);
+    for (const id of ['sh_', 'DMQU', 'BLDEMO', 'SIMV-']) expect(text).not.toContain(id);
+    // 沒帶日期 → 今天（UTC）/ Without a date: today in UTC.
+    const today = (await handler({ edi: 'dryRun' })) as any;
+    expect(today.date).toBe(new Date(tick).toISOString().slice(0, 10));
+  });
+
+  test('negative: unknown edi action and config without edi are rejected', async () => {
+    await expect(handler({ edi: 'write' })).rejects.toThrow(/dryRun/);
+    ssm.on(GetParameterCommand, { Name: '/c' }).resolves({ Parameter: { Value: JSON.stringify({ ...CONFIG, voyages }) } });
+    await expect(handler({ edi: 'dryRun', date: '2026-12-12' })).rejects.toThrow(/edi settings/);
   });
 });

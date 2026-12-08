@@ -30,7 +30,23 @@ export const SimulatorConfigSchema = z.strictObject({
       startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
     })
     .optional(),
-});
+  /**
+   * 模擬 IFTSTA（P2d-2，SIM-F-007／008）：startDate（UTC）之前的事件不產生；異常比例每項 0–0.1（Prod 全 0）。
+   * 需要 voyages 設定（事件錨定在航程上）。
+   * Simulated IFTSTA: no events before startDate (UTC); fault rates 0–0.1 each (all 0 in Prod). Requires voyages.
+   */
+  edi: z
+    .strictObject({
+      startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      faults: z.strictObject({
+        duplicate: z.number().min(0).max(0.1),
+        outOfOrder: z.number().min(0).max(0.1),
+        malformed: z.number().min(0).max(0.1),
+        late: z.number().min(0).max(0.1),
+      }),
+    })
+    .optional(),
+}).refine((c) => c.edi === undefined || c.voyages !== undefined, { message: 'edi requires voyages', path: ['edi'] });
 export type SimulatorConfig = z.infer<typeof SimulatorConfigSchema>;
 
 export const SIMULATOR_STATES = ['paused', 'running'] as const;

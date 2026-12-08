@@ -115,7 +115,13 @@ describe.each(['dev', 'prod'] as const)('SimulatorStack (%s)', (envName) => {
       activationStartMonth: '2026-11',
       // P2b-1（E9／E12）：Dev ×24、Prod 真實時間；不回補 / Dev ×24, Prod real time; no backfill.
       voyages: { timeScale: envName === 'dev' ? 24 : 1, startDate: cfg.simulator.voyages.startDate },
+      // P2d-2（R1）：Dev 用 docs/07 預設比例、Prod 全 0 / Dev uses the docs/07 defaults, Prod injects nothing.
+      edi: {
+        startDate: '2026-12-09',
+        faults: envName === 'dev' ? { duplicate: 0.03, outOfOrder: 0.02, malformed: 0.01, late: 0.01 } : { duplicate: 0, outOfOrder: 0, malformed: 0, late: 0 },
+      },
     });
+    for (const v of Object.values(value.edi.faults) as number[]) expect(v).toBeLessThanOrEqual(0.1);
     expect(value).not.toHaveProperty('retainOnDelete');
     // 函數先更新、設定後更新（舊程式的 strict schema 不認得新欄位）/ The function updates before the config.
     const fnId = Object.entries(template.findResources('AWS::Lambda::Function')).find(
@@ -156,6 +162,19 @@ describe.each(['dev', 'prod'] as const)('SimulatorStack (%s)', (envName) => {
     const acts = actionsOf(st);
     for (const a of ['s3:GetObject', 's3:DeleteObject', 's3:ListBucket', 's3:*']) expect(acts).not.toContain(a);
     expect(JSON.stringify(st)).not.toContain('source=ais');
+  });
+
+  test('P2d-2 (D3): run role writes edi/inbound/ only; cannot read, delete, or write edi/archive/ or edi/quarantine/', () => {
+    const st = roleStatements(template, 'RunRole');
+    const put = st.find((x) => x.Sid === 'WriteSimulatedEdi');
+    expect(put.Action).toBe('s3:PutObject');
+    expect(JSON.stringify(put.Resource)).toContain('/edi/inbound/*');
+    const s3Resources = JSON.stringify(st.filter((x) => JSON.stringify(x.Action).includes('s3:')).map((x) => x.Resource));
+    expect(s3Resources).not.toContain('edi/archive');
+    expect(s3Resources).not.toContain('edi/quarantine');
+    expect(s3Resources).not.toMatch(/\/edi\/\*/); // 不是整個 edi/ / not the whole edi/ prefix
+    const s3Sids = st.filter((x) => JSON.stringify(x.Action).includes('s3:')).map((x) => x.Sid).sort();
+    expect(s3Sids).toEqual(['WriteSimulatedEdi', 'WriteSimulatedPositions']);
   });
 
   test('run function: standard settings, env from SSM, async retries 0 → DLQ', () => {
