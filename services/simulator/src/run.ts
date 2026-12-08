@@ -7,6 +7,7 @@ import { Logger } from '@aws-lambda-powertools/logger';
 import seedProducts from '../../ordering/seed/products.json';
 import { Credentials, CredentialsSchema, SimulatorConfig, SimulatorConfigSchema, SimulatorState, parseState } from './config';
 import { PlannedOrder, planDay, planHash, planHour, taipeiNow } from './generator';
+import { EdiDryRun, ediDryRun, ediFilesForWindow } from './edi';
 import { ROASTERY_STEPS, Roastery, RoasteryStep, StepSummary, stepsForHour } from './roastery';
 import { ROASTER_USERNAME, simUsername } from './tenants';
 import {
@@ -40,7 +41,7 @@ import {
  * return 200 with the same order id; anything else is a violation and the run throws at the end (Errors alarm).
  */
 
-const logger = new Logger({ serviceName: 'simulator-run' });
+export const logger = new Logger({ serviceName: 'simulator-run' });
 let cognito = new CognitoIdentityProviderClient({});
 let ssm = new SSMClient({});
 let s3 = new S3Client({});
@@ -298,13 +299,16 @@ export interface RunEvent {
    */
   readonly segment?: string;
   readonly at?: string;
+  /** P2d-2：`{"edi": "dryRun", "date": "YYYY-MM-DD"}` → 該 UTC 日的 EDI 檔計畫（M1 對照）/ EDI plan for a UTC day. */
+  readonly edi?: string;
 }
 
 export type RunOutcome =
   | { readonly outcome: 'paused' }
   | { readonly outcome: 'dry_run'; readonly date: string; readonly orders: number; readonly perHour: number[]; readonly hash: string }
   | ({ readonly outcome: 'voyages_dry_run' } & VoyageDryRun)
-  | ({ readonly outcome: 'positions' } & PositionsSummary)
+  | ({ readonly outcome: 'edi_dry_run' } & EdiDryRun)
+  | ({ readonly outcome: 'positions'; readonly edi?: EdiSummary } & PositionsSummary)
   | ({ readonly outcome: 'shipments' } & ShipmentsSummary)
   | ({ readonly outcome: 'probe_ok'; readonly state: SimulatorState } & ProbeResult)
   | ({ readonly outcome: 'simulated'; readonly roastery: readonly StepSummary[]; readonly shipments?: ShipmentsSummary } & HourSummary)
@@ -410,6 +414,35 @@ export async function writePositions(env: RunEnv, cfg: SimulatorConfig, windowSt
   return { windowStart, key, records: records.length, written: true };
 }
 
+export interface EdiSummary {
+  readonly files: number;
+}
+
+/**
+ * P2d-2：寫出時刻落在這個 30 分鐘時間窗的 IFTSTA 檔（一個事件一個檔，D3）。同一個時間窗永遠是同樣的 key 與位元組，
+ * 重寫只是覆寫（解析器回 duplicate_file）。只能寫 edi/inbound/*（IAM）。
+ * Writes this window's IFTSTA files to edi/inbound/. Same window, same keys and bytes.
+ */
+export async function writeEdi(env: RunEnv, cfg: SimulatorConfig, windowStartMs: number): Promise<EdiSummary> {
+  if (!cfg.edi) return { files: 0 };
+  const sd = loadShipmentSeeds();
+  assertCoordinatesFinal(sd);
+  if (!env.lakeBucket) throw new Error('LAKE_BUCKET is not set');
+  const files = ediFilesForWindow(cfg.seed, voyageSettings(cfg), cfg.edi, windowStartMs, windowStartMs + POSITION_INTERVAL_MS, sd);
+  for (const f of files) {
+    await s3.send(
+      new PutObjectCommand({
+        Bucket: env.lakeBucket,
+        Key: f.key,
+        Body: Buffer.from(f.body, 'latin1'),
+        ContentType: 'text/plain; charset=us-ascii',
+        // 不帶加密標頭（同位置檔）/ No encryption headers; default encryption applies the CMK.
+      }),
+    );
+  }
+  return { files: files.length };
+}
+
 export const handler = async (event: RunEvent = {}): Promise<RunOutcome> => {
   const env = readEnv();
 
@@ -437,6 +470,18 @@ export const handler = async (event: RunEvent = {}): Promise<RunOutcome> => {
     return out;
   }
 
+  // P2d-2：EDI 計畫（UTC 日）；不看開關、不登入、不寫 S3 / EDI plan for a UTC day; no switch, no sign-in, no S3.
+  if (event.edi !== undefined) {
+    if (event.edi !== 'dryRun') throw new Error('unknown edi action; use "dryRun" (files are written by the positions segment)');
+    const cfg = await readConfig(env);
+    if (!cfg.edi) throw new Error('config has no edi settings');
+    const date = event.date ?? clock().toISOString().slice(0, 10);
+    const out = { outcome: 'edi_dry_run' as const, ...ediDryRun(cfg.seed, voyageSettings(cfg), cfg.edi, date, loadShipmentSeeds()) };
+    // 只記錄數量與雜湊（貨運 ID 只在回傳值）/ Log counts and the hash only.
+    logger.info('edi dry run', { date, files: out.files.length, counts: out.counts, hash: out.hash });
+    return out;
+  }
+
   const state = await readState(env);
   const manualStep = event.roastery;
   if (manualStep !== undefined && !(ROASTERY_STEPS as readonly string[]).includes(manualStep)) {
@@ -458,8 +503,10 @@ export const handler = async (event: RunEvent = {}): Promise<RunOutcome> => {
     // 預設寫「上一個」完整時間窗（排程在 :20／:50 觸發）/ By default the previous complete window.
     const windowStart = Math.floor(at / POSITION_INTERVAL_MS) * POSITION_INTERVAL_MS - (event.at !== undefined ? 0 : POSITION_INTERVAL_MS);
     const out = await writePositions(env, cfg, windowStart);
-    logger.info('positions', { ...out });
-    return { outcome: 'positions', ...out };
+    // P2d-2：同一個時間窗的 EDI 檔（沒有 edi 設定就略過）/ This window's EDI files, when configured.
+    const edi = cfg.edi ? await writeEdi(env, cfg, windowStart) : undefined;
+    logger.info('positions', { ...out, ...(edi ? { edi } : {}) });
+    return { outcome: 'positions', ...out, ...(edi ? { edi } : {}) };
   }
 
   const cfg = await readConfig(env);

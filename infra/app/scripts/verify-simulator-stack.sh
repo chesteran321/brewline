@@ -15,8 +15,8 @@ outputs="${2:?usage: verify-simulator-stack.sh <dev|prod> <outputs.json>}"
 region="${AWS_REGION:-ap-east-2}"
 stack="brewline-${env_name}-simulator"
 case "$env_name" in
-  dev)  want_termination_protection=false; want_pool=40; want_orders=2-6 ;;
-  prod) want_termination_protection=true;  want_pool=40; want_orders=5-40 ;;
+  dev)  want_termination_protection=false; want_pool=40; want_orders=2-6;  want_edi_faults="0.03 0.02 0.01 0.01" ;;
+  prod) want_termination_protection=true;  want_pool=40; want_orders=5-40; want_edi_faults="0 0 0 0" ;;
   *) echo "unknown env: $env_name" >&2; exit 2 ;;
 esac
 
@@ -63,6 +63,10 @@ check "Config poolSize"   "$(jq -r .poolSize <<<"$config")" "$want_pool"
 check "Config has no retainOnDelete" "$(jq 'has("retainOnDelete")' <<<"$config")" "false"
 check "Config activationStartMonth (S1c)" "$(jq -r '.activationStartMonth // "missing"' <<<"$config" | grep -Ec '^[0-9]{4}-(0[1-9]|1[0-2])$')" "1"
 check "Config orders/day range" "$(jq -r '"\(.ordersPerDay.min)-\(.ordersPerDay.max)"' <<<"$config")" "$want_orders"
+# P2d-2（R1）：EDI 設定；Prod 不注入異常 / EDI settings; Prod injects no faults.
+check "Config edi.startDate" "$(jq -r '.edi.startDate // "missing"' <<<"$config")" "2026-12-09"
+check "Config edi faults (dup ooo malformed late)" \
+  "$(jq -r '.edi.faults | "\(.duplicate) \(.outOfOrder) \(.malformed) \(.late)"' <<<"$config")" "$want_edi_faults"
 cred=$(aws ssm describe-parameters --region "$region" --parameter-filters "Key=Name,Values=${prefix}/credentials" \
   --query 'Parameters[0].[Type,KeyId,Tier]' --output text)
 check "Credentials parameter (type, key, tier)" "$cred" "$(printf 'SecureString\t%s\tStandard' "$key_arn")"
@@ -134,6 +138,12 @@ check "Run role → PutObject source=ais (neg)"     "$(sim s3:PutObject "${lake_
 check "Run role → PutObject raw/events (neg)"     "$(sim s3:PutObject "${lake_arn}/raw/events/x.gz")" "implicitDeny"
 check "Run role → GetObject positions (neg)"      "$(sim s3:GetObject "${lake_arn}/raw/positions/source=sim/x")" "implicitDeny"
 check "Run role → DeleteObject positions (neg)"   "$(sim s3:DeleteObject "${lake_arn}/raw/positions/source=sim/x")" "implicitDeny"
+# P2d-2（D3）：只能寫 edi/inbound/（不能讀、刪、寫 archive／quarantine）/ EDI: write edi/inbound/ only.
+check "Run role → PutObject edi/inbound"           "$(sim s3:PutObject "${lake_arn}/edi/inbound/dt=2026-12-09/0020-000000000000.edi")" "allowed"
+check "Run role → PutObject edi/archive (neg)"     "$(sim s3:PutObject "${lake_arn}/edi/archive/dt=2026-12-09/x.edi")" "implicitDeny"
+check "Run role → PutObject edi/quarantine (neg)"  "$(sim s3:PutObject "${lake_arn}/edi/quarantine/dt=2026-12-09/x.edi")" "implicitDeny"
+check "Run role → GetObject edi/inbound (neg)"     "$(sim s3:GetObject "${lake_arn}/edi/inbound/dt=2026-12-09/x.edi")" "implicitDeny"
+check "Run role → DeleteObject edi/inbound (neg)"  "$(sim s3:DeleteObject "${lake_arn}/edi/inbound/dt=2026-12-09/x.edi")" "implicitDeny"
 
 # --- 告警與 DLQ / Alarms and DLQ ---
 alarms=$(aws cloudwatch describe-alarms --alarm-name-prefix "brewline-${env_name}-simulator-" --region "$region" --output json)
