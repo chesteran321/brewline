@@ -117,7 +117,7 @@ BrewLine is a non-commercial AWS Solutions Architect portfolio: a B2B specialty-
 | 規則 | 模擬流量一律走公開 API（ADR-011），不直接寫 DynamoDB；預期沒達成就丟錯（觸發 `Errors` 告警），不用自訂指標 |
 | 模擬烘焙廠（ADR-031 D8，S2d） | `sim-roaster@example.com`（`simulator-roastery`，無租戶）；**同一個** run 函數（方案 A，共用 `run-errors` 告警）：每小時確認 90%、16 時排烘＋補貨、09 時烘焙（QR）、14 時出貨、出貨 2 天後完成（`services/simulator/src/roastery.ts`）；手動 `{"roastery": "<步驟>"}`；**告警已滿 10 個：新增要付費並修訂 ADR-030 D9，不要合併 DLQ** |
 
-### 資料湖與海運追蹤 / Data lake and shipment tracking（ADR-032，status §10.21、§10.22）
+### 資料湖與海運追蹤 / Data lake and shipment tracking（ADR-032，status §10.21、§10.22、§10.24）
 
 | 項目 Item | 值 Value |
 |---|---|
@@ -128,6 +128,7 @@ BrewLine is a non-commercial AWS Solutions Architect portfolio: a B2B specialty-
 | 偵測 | `brewline-<env>-shipment-voyage-detector`（保留併發 1）：預設 bus 規則只比對 `raw/positions/`；DCSA T&T 2.2.0 `DEPA`／`ARRI`；失敗 → `shipment-dlq`（告警，每環境 12 個）；**沒有** `PutEvents`：`VesselDeparted`／`VesselArrived` 由 Streams 發布函數產生 |
 | 種子 | `services/shipment/seed/`：港口 10 個（座標＝World Port Index，`coordinates_status: wpi`；改回 `provisional` 會讓模擬器拒絕訂艙）；**開始訂艙後不要改座標或航點**（`planned_arrival` 改變 → 同一冪等鍵 422） |
 | 虛構識別碼 | 船 `SIMV-nn`／`Demo <鳥名>`、`BLDEMO…`、`D<nnn>E`、貨櫃 `DMQU`（備用 `XBWU`）；貨櫃號、訂艙號不進事件、公開頁、日誌 |
+| EDI（P2d，§10.24） | IFTSTA MIG：`docs/edi/iftsta-mig.md`（UNTDID D.24A、Rec 24 Rev. 6.1、SG5、只做報文層）；**目錄與代碼表檔不進 repo**（D.24A 授權不得修改後散布）；解析器 `brewline-<env>-shipment-edi-parser`（保留併發 1、預設 bus 規則只比對 `edi/inbound/`）→ 設備事件 `SHIP#…/EVT#…`＋標記 `EDIFILE#<sha256>`；壞檔 → `edi/quarantine/`＋`EdiParseFailed`（Streams 第 5 條過濾，**ESM 預設上限 5**）→ `ops-alerts`；模擬器 `positions` 段寫 `edi/inbound/`（只能寫這裡）；`edi.faults` Prod 全 0；**開始產生後不要改事件偏移量或比例**（同一時間窗內容會改變）；重新處理同一檔要先刪標記 |
 | 驗證 | 唯讀驗證角色**看不到 Lambda 環境變數的值**：驗證腳本檢查 IAM 政策模擬，環境變數只在看得到時判定 |
 
 ### Lambda 標準 / Lambda standard（ADR-023）
