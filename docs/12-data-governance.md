@@ -15,9 +15,10 @@
 | DS-05 | 央行新台幣匯率 CBC TWD rate | data.gov.tw | 待確認資料集與授權 | 待確認 | 否 No |
 | DS-06 | 關務署進出口統計 | data.gov.tw CSV、OpenAPI | 政府資料開放授權條款第 1 版 | 依授權條款標示 | 是 Yes |
 | DS-07 | CQI 杯測資料集 | GitHub / Kaggle | 程式 MIT；原始資料著作權屬 CQI，僅作分布參考 | README 註明 | 是 Yes（灰色地帶） |
-| DS-08 | DCSA 標準 | 官網、SwaggerHub | 開放標準 | 文件註明 | 是 Yes |
+| DS-08 | DCSA 標準（Track & Trace **2.2.0**；EVENT_DOMAIN 1.0.4、DCSA_DOMAIN 1.0.3） | 官網、SwaggerHub | Apache 2.0（3.0.0 先給會員，依 C-03 不用） | 文件註明版本 | 是 Yes |
 | DS-09 | UN/LOCODE | UNECE 官網 | 待確認 | 待確認 | 否 No |
 | DS-10 | World Port Index | NGA 官網 | 待確認 | 待確認 | 否 No |
+| DS-11 | UN/EDIFACT：UNTDID **D.24A**、UN/ECE Rec 24 **Revision 6.1**、Rec 19 第二版 | UNECE 官方下載頁（版本、網址、sha256 見 [MIG](edi/iftsta-mig.md) §6） | D.24A 有著作權：可在組織內使用、可轉發**原始檔**，**不得修改後散布** → 目錄與代碼表檔不進 repo，只引用實際使用的代碼 | MIG 註明版本與出處 | 是 Yes（P2d，2026-12-07） |
 
 **使用規則 Usage rules**
 
@@ -53,7 +54,10 @@ Even though all PII is synthetic, it is handled as real PII to demonstrate compl
 | Athena 查詢結果 Query results | S3 | 7 天 | Lifecycle |
 | 應用日誌 App logs | CloudWatch Logs | 30 天（Prod） | Retention policy |
 | 稽核日誌 Audit logs | Security 帳號 S3 | 1 年，Object Lock | Lifecycle + Lock |
-| EDI 封存 EDI archive | S3 | 1 年 | Lifecycle |
+| EDI 封存 EDI archive | S3 `edi/archive/` | 365 天（不轉 Glacier） | Lifecycle（P2d） |
+| EDI 隔離 EDI quarantine | S3 `edi/quarantine/` | 90 天 | Lifecycle（P2d） |
+| EDI 收件匣 EDI inbound | S3 `edi/inbound/` | 14 天（＝`shipment-dlq` 保留期，不留孤兒） | Lifecycle（P2d） |
+| EDI 檔案標記 EDI file marker | DynamoDB `EDIFILE#` | 400 天 | TTL |
 
 ## 4. 個資處理 / PII Handling
 

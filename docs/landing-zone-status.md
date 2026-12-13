@@ -1,6 +1,6 @@
 # Landing Zone 實際狀態 / Landing Zone As-Built Status
 
-> 狀態 Status：**P0、P1 完成；P2a 資料湖基礎、P2a-2 訂單事件、P2b 海運追蹤（訂艙、模擬航程、航程偵測）、P2b-spike aisstream（結論：不採用）、P2c 公開頁海運旅程完成**——CI/CD、共用資料基礎、訂貨模組 A1–A4、模擬器 S1、溯源 S2a–S2d、資料湖基礎 P2a 與訂單事件 P2a-2（§10.21）、海運追蹤 P2b-1／P2b-2（§10.22，ADR-032 補充 E1–E12；Dev 運行觀察 11-23～25 完成）、P2b-spike（§10.22，Dev 7 天，2026-12-03 結束並刪除）；FSBP 100%；ADR-008 定案（2026-12-03，§7–§9）、P2c 公開頁海運旅程（§10.23，TRC-F-004，2026-12-05）；下一步 **P2d IFTSTA**，之後採購分析 / P0, P1, P2a, P2a-2, P2b, the P2b-spike (aisstream not adopted) and P2c complete; ADR-008 accepted; next: P2d
+> 狀態 Status：**P0、P1 完成；P2a 資料湖基礎、P2a-2 訂單事件、P2b 海運追蹤（訂艙、模擬航程、航程偵測）、P2b-spike aisstream（結論：不採用）、P2c 公開頁海運旅程完成**——CI/CD、共用資料基礎、訂貨模組 A1–A4、模擬器 S1、溯源 S2a–S2d、資料湖基礎 P2a 與訂單事件 P2a-2（§10.21）、海運追蹤 P2b-1／P2b-2（§10.22，ADR-032 補充 E1–E12；Dev 運行觀察 11-23～25 完成）、P2b-spike（§10.22，Dev 7 天，2026-12-03 結束並刪除）；FSBP 100%；ADR-008 定案（2026-12-03，§7–§9）、P2c 公開頁海運旅程（§10.23，TRC-F-004，2026-12-05）、**P2d IFTSTA 設備事件**（§10.24，解析器＋模擬產生器，Dev M0–M7、Prod P1 通過，2026-12-13；Prod 第一組完整序列 P2 待 12-25）；下一步採購分析 P2e / P0, P1, P2a, P2a-2, P2b, the P2b-spike (aisstream not adopted), P2c and P2d (IFTSTA) complete; ADR-008 accepted; next: procurement analytics (P2e)
 > 作者 Author：Chester Huang
 > **優先順序 Precedence：本文件記錄實際建置結果。與 `docs/00`–`docs/14`（v0.1 初稿）衝突時，以本文件為準。**
 > This document records what was actually built. Where it conflicts with the v0.1 drafts in `docs/00`–`docs/14`, this document wins.
@@ -269,7 +269,7 @@
 - 分帳號預算以 **CLI 建立**（新帳號尚無帳單資料時，主控台的 Linked account 清單選不到）。
 - 2026-09-30 之後新增的預算收件人**必須驗證 Email** 才收得到通知。驗證狀態**只能在主控台的預算詳細頁**查看（沒有 CLI）；5 個預算的收件人 2026-11-20 皆 **Verified**（BillingViewer）。
 - **Dev 月預算 USD 5 → 10**（2026-11-20，管理帳號主控台只改金額）：11-01～11-19 Dev USD 2.17，其中 AWS Config 1.19（Dev 每日記錄，隨部署量增加；11-17 單日 0.86）、Route 53 0.50、KMS 0.24、WAF 0.12（S2b→S2c 之間，一次性）；照最近一週推算月底約 USD 5.8 → 會觸發 Dev Budget Action（實際 100% AUTOMATIC 鎖定）。12 月估 USD 4–8（Config、GuardDuty 12-09 試用結束、告警、P2）。Budget Action 與通知是百分比門檻 → 自動變成 USD 10 的 80%／100%。驗證：`describe-budget` → `10.0 USD`、動作仍 `100.0 PERCENTAGE AUTOMATIC STANDBY`、通知前後一致、其他 4 個預算金額未變。降低 Dev Config 費用（排除 Lambda 類型或關閉）留到 2026-12-04 決策點（§13）。
-- **免費額度是組織層級**（2026-11-20 實測，管理帳號 BillingViewer，Free Tier 頁）：`Global-CW:AlarmMonitorUsage`、`Global-Lambda-GB-Second`、`Global-Request`、`Global-StateTransition` 整個組織各只有一列（含管理帳號）→ CloudWatch 告警的 10 個免費額度是**全組織共用**，不是每帳號。告警總數：2026-11-20 管理帳號 2 個舊告警刪除後 Dev 10＋Prod 10 = 20；P2a 後 22；**P2b 後 24**（Dev 12、Prod 12，2026-11-21 `verify-*` 實測；每月約 USD 1.4）；P2 全部完成後預估 26（約 USD 1.6／月，ADR-030 D9 修訂：告警費 ≤ USD 2／月）。Lambda、Step Functions 用量遠低於免費額度。
+- **免費額度是組織層級**（2026-11-20 實測，管理帳號 BillingViewer，Free Tier 頁）：`Global-CW:AlarmMonitorUsage`、`Global-Lambda-GB-Second`、`Global-Request`、`Global-StateTransition` 整個組織各只有一列（含管理帳號）→ CloudWatch 告警的 10 個免費額度是**全組織共用**，不是每帳號。告警總數：2026-11-20 管理帳號 2 個舊告警刪除後 Dev 10＋Prod 10 = 20；P2a 後 22；**P2b 後 24**（Dev 12、Prod 12，2026-11-21 `verify-*` 實測；每月約 USD 1.4；**P2c、P2d 不新增，仍 24**）；P2 全部完成後預估 26（約 USD 1.6／月，ADR-030 D9 修訂：告警費 ≤ USD 2／月）。Lambda、Step Functions 用量遠低於免費額度。
 - 預測注意：`get-cost-forecast` 對新帳號回 `DataUnavailableException`；手動推算時固定費用（Route 53、KMS）在月初入帳、部署日 Config 尖峰，不能用線性推估。
 
 | Budget Action | 門檻 | 動作 | 目標 | 核准 | Action ID |
@@ -1151,6 +1151,55 @@ P2c 是 P2b 海運資料的**只讀消費者**：投影函數多讀貨運資料�
 - **`aws s3 cp` 的 `download:` 行會印出物件鍵**：公開頁的物件鍵就是 QR token → 驗證時加 `--quiet`，或直接 `s3 cp … -` 輸出到 stdout。
 - 冪等比對讀 S3（來源），使用者看到什麼才讀 CloudFront（`max-age=300` 會讓重投影後 5 分鐘內讀到舊版）。
 
+### 10.24 海運追蹤 P2d：IFTSTA 設備事件 / Shipment Tracking P2d: IFTSTA Equipment Events（P2，2026-12-07～13，ADR-032 D12 與補充 R／H／D，PR #109、#110）
+
+P2d 是「設備事件的 EDI 入口」：模擬器依貨運計畫產生 UN/EDIFACT IFTSTA 檔 → `edi/inbound/` → 解析器驗證、解析 → DCSA T&T 2.2.0 設備事件寫入 DynamoDB → 原檔搬到 `edi/archive/` 或 `edi/quarantine/`。MIG（區段子集、代碼對應、驗證順序）見 [`docs/edi/iftsta-mig.md`](edi/iftsta-mig.md)。
+
+| 項目 | Dev | Prod |
+|---|---|---|
+| 標準（D1a、D1b） | UNTDID **D.24A**（IFTSTA Rev. 22，SG5 以設備為主的分支）＋UN/ECE **Rec 24 Revision 6.1**（2026）＋Rec 19 第二版；只做**報文層**（`UNH…UNT`），不做交換層 UNA／UNB／UNZ（ISO 9735 為付費標準，無免費官方來源）；目錄與代碼表檔**不進 repo**（D.24A 授權不得修改後散布），只放自己的 MIG 與出處 | 同左 |
+| 狀態（D2） | Rec 24 `386`／`390`／`393`／`397` → DCSA `GTIN`／`LOAD`／`DISC`／`GTOT`（`LADEN`、`ACT`）；地點必須是 META 的 POL（GTIN、LOAD）或 POD（DISC、GTOT）；`DEPA`／`ARRI` 只由 P2b 偵測器產生；解析器不強制事件先後 | 同左 |
+| 解析器（D4） | `brewline-dev-shipment-edi-parser`：Node 24、arm64、60 秒、保留併發 1、非同步重試 2 → `shipment-dlq`；預設 bus 規則 `brewline-dev-shipment-edi-inbound` 只比對 `edi/inbound/`（重試 3／2 小時，DLQ `shipment-dlq`）；**不用 Step Functions** | `brewline-prod-…`，同左 |
+| 處理（D4） | 讀檔 → sha256 → 標記已存在 → `duplicate_file`（只搬檔）→ 64 KiB 上限 → 語法 → MIG → 讀 META 核對（`CU`＝貨運 ID、`BN`＝訂艙號、貨櫃號、地點、synthetic）→ 寫 DynamoDB → `CopyObject`（不帶加密標頭）→ 刪 inbound；物件已不存在（S3 重複投遞）→ `ignored` | 同左 |
+| 資料（H1、D5、H7、H8） | 設備事件 `SHIP#<id>/EVT#<eventDateTime>#<eventID>`（與運輸事件同一條時間軸，`entity=EquipmentEvent`；外層 `received_at`、`source_file`、`late`，DCSA 物件不加欄位）；檔案標記 `EDIFILE#<sha256>/META`（`outcome`、`reason`、`event_ids`、`duplicate_event`，TTL 400 天）；**兩層冪等**：檔案層＝標記條件寫入，事件層＝`eventID` 由（貨運、貨櫃、狀態、地點、事件時間）決定的 UUIDv8＋條件寫入；`late`＝收到時間 − 事件時間 > 24 小時（實際時間） | 同左 |
+| 失敗（H3、H4、D6） | 預期失敗（檔案本身壞，12 個原因代碼）→ 不重試、搬到 `edi/quarantine/`、`quarantined` 標記 INSERT → Streams（**第 5 條過濾**）→ 發布函數 → `EdiParseFailed`（`source=brewline.shipment`，detail 只有 `event_id`、`occurred_at`、`reason`、`file`＝雜湊前 12 碼、`synthetic`）→ 規則 `brewline-dev-edi-parse-failed` → `ops-alerts`（每檔一封）；非預期失敗 → 重試 → `shipment-dlq` → 既有告警（約 15 分鐘內） | 同左 |
+| API（R3） | `GET /admin/shipments/{id}` 的 `events` 合併運輸與設備事件，依 `eventDateTime`（再依 `eventType`、`eventID`）排序；只回 DCSA 物件；`api/openapi.yaml` `oneOf`＋`discriminator: eventType`；公開溯源頁**不顯示**設備事件（R2） | 同左 |
+| 產生器（D3、D7） | `services/simulator/src/edi.ts`（純函數）：GTIN `etd−10h`、LOAD `etd−3h`、DISC `eta+2h`、GTOT `eta+8h`，各 ±1 小時抖動（停泊 12 小時內）；欄位由訂艙冪等鍵推得（與訂艙 API 同一組函數）；一個事件一個檔 `edi/inbound/dt=<UTC 日期>/<HHmm>-<sha256 前 12 碼>.edi`；`positions` 段（`:20`／`:50`）寫完位置檔後寫該時間窗的檔；`{"edi":"dryRun","date":"YYYY-MM-DD"}` 回傳 **UTC 日** 的計畫（不看開關、不寫 S3） | 同左 |
+| 異常注入（R1、D7） | 每事件最多一種：重複 3%（30 分後另一檔、文件號不同）、亂序 2%（只 GTIN／DISC，延後 10 小時）、格式錯誤 1%（**額外**壞檔，`syntax_error`／`unsupported_status`／`reference_mismatch` 擇一，好檔照常）、延遲 1%（25–30 小時） | **全 0** |
+| `edi.startDate`（UTC） | `2026-12-09` | `2026-12-09`（早於部署日沒有副作用：只寫上一個時間窗、不回補） |
+| IAM | 解析器：Get `edi/inbound/*`、Put `edi/archive|quarantine/*`、Delete `edi/inbound/*`、**`s3:ListBucket`（`s3:prefix edi/inbound/*`，讓不存在的物件回 404 而不是 403）**、KMS 經 S3（加密內容＝bucket ARN）、GetItem／PutItem `SHIP#*`／`EDIFILE#*`＋`dynamodb:Attributes` 白名單（`services/shipment/src/edi/attributes.ts`）、Scan Deny；沒有 Update／Delete／Query／`PutEvents`／`sns:Publish`。模擬器執行角色：`WriteSimulatedEdi`＝PutObject **只限** `edi/inbound/*` | 同左 |
+| lake 生命週期（H5） | `edi/archive/` 365 天、`edi/quarantine/` 90 天、`edi/inbound/` 14 天（＝`shipment-dlq` 保留期）；不轉 Glacier | 同左 |
+| 告警／費用（D8） | **不新增告警**（每環境 12、組織 24）；Dev 約 25 檔／天，每月約 USD 0.01–0.02；保留併發 +1 | 約 30 檔／月，≈ 0 |
+
+- 決策紀錄：範圍 R1–R4、文件不符 H1–H8、設計 D1–D9 於 2026-12-07 定案；A2 的 Q1、Q2 於 2026-12-08 定案（Project `docs/session-notes/2026-12-07-p2d-implementation-spec.md`）。
+- 與規格不同（實作時同意）：MIG 字元集加 `_`（`shipment_id` 是 `sh_…`）；檔案的 synthetic 由 NAD+CZ 託運人識別碼判定（`BREWLINE-DEMO-SIM`／`BREWLINE-DEMO`）；第 12 個原因代碼 `file_too_large`（> 64 KiB）；只有標記的寫入（`duplicate_event`、`quarantined`）用單筆 PutItem；`EdiParseFailed.synthetic` 一律布林（input transformer 需要欄位存在）；解析器多 `ListInbound`；shipment stack 相依 events stack（讀 bus ARN）；EDI dry-run 以 UTC 日為單位（`voyages` dry-run 仍是台北日）；config schema：設定 `edi` 必須有 `voyages`。
+- 已知偏離（不在 P2d 修）：P2b 運輸事件的 `transportCall` 缺 DCSA 必填 `transportCallID`（ADR-032 補充）。設備事件不放 `transportCall`，符合必填。
+
+已驗證（PR A1：#109，merge `bee912a`，Deploy run `47850656195`；PR A2：#110，merge `37ce67c`，Deploy run `47972167992`）：
+- 單元測試：A1 後 services 618、infra 292；A2 後 services 651、infra 294；synth Dev／Prod exit 0、cdk-nag 0；改壞地點對應、拿掉條件寫入、拿掉 `startDate`、改亂序延遲 → 對應測試失敗（反向）。產生器輸出以 A1 解析器＋業務核對驗證（Dev 三個月約 2,000 事件）；P2b 航程／訂艙 dry-run 雜湊在 A2 前後相同（Dev、Prod 各 3 天，測試固定）。
+- 範本差異（asset 雜湊正規化）：A1 shipment +9 資源、DLQ 政策 +2 來源；events stream 過濾 4 → 5；lake 只改生命週期（就地）。A2 只有 simulator stack（config `edi`、`WriteSimulatedEdi`、排程描述）。
+- CI：Dev、Prod 0 ❌；`verify-shipment-stack.sh`（解析器設定、兩條規則、政策模擬正／反向）、`verify-events-stack.sh`（過濾 5 條、`EdiFile` 過濾）、`verify-lake-stack.sh`（3 條 `edi-*`、無轉換）、`verify-simulator-stack.sh`（config `edi`；PutObject inbound allowed，archive／quarantine／Get／Delete implicitDeny）。
+- **部署前／後**（Dev、Prod）：stream ESM 過濾部署前 4 → 後 5；9 個 DLQ 前後皆 0；告警 12。
+- **A1 手動（Dev Admin，2026-12-07）**：依 META 產生 GTIN 測試檔 → 約 2 秒 archive、`eventID` UUIDv8、日誌只有 outcome 與檔案雜湊前 12 碼（實證交易內 `dynamodb:Attributes`、`CopyObject` 不帶加密標頭通過 bucket policy）；狀態碼改 `999` → `unsupported_status`、規則 `Invocations` 1、`FailedInvocations` 0、SNS 1、**4 分鐘內收信**；直接呼叫解析器、key 不存在 → `ignored`（`ListBucket` 生效）；刪除測試事件後同內容換名重傳 → `duplicate_file`、事件不重建。M0（Dev）、P1（Prod）通過。
+- **A2 手動（Dev，2026-12-08～13）**：dry-run 雜湊本機＝Lambda（Dev 12-09 `34490007…`，連三天相同；Prod 12-16 `91715fe8…`、12-25 `8ff75a07…`）。
+  - M1：12-09 整個 UTC 日 25 檔全部找到、計畫外 0、inbound 0；最後一窗落在 `archive/dt=2026-12-10`（`dt=` 是**處理日**）。
+  - M2：`sh_NZCY…`（IDBLW → TWKEL）GTIN → LOAD → DEPA → ARRI → DISC → GTOT，地點正確、排序正確、DCSA 必填齊全、設備事件時間＝預測。兩個獨立來源（EDI 的貨櫃事件、位置推算的船舶事件）在同一條時間軸上前後一致。
+  - M3：archive 檔原樣重傳 → `duplicate_file`、事件數不變。
+  - M4：3 個注入壞檔（`reference_mismatch` ×2、`syntax_error`）→ quarantine，**檔案進 quarantine 到收信皆 < 1 分鐘**（規則 `Invocations`、SNS 發布與 quarantine `LastModified` 同一分鐘），`FailedInvocations` 0；同一時間窗的好檔正常 archive。
+  - M5：重複 → 第二檔 `duplicate_event`、標記 `event_ids` 指向同一事件、LOAD 只有 1 筆；延遲 → DISC 晚 26.6 小時收到、`late: true`，同貨運其他事件 `false`；亂序 → DISC 比 GTOT 晚 5 小時收到，API 順序仍正確、`late: false`（< 24 小時）。
+  - M6（Developer）：PutObject `edi/inbound/` → `AccessDenied`、`no identity-based policy allows`。M7（Developer）：解析器、模擬器、bus 稽核日誌 `DMQU`／`BLDEMO`／`SIMV-` 0 次。
+  - **5 天對帳**（12-09～12-12）：解析器結果 `archived` 99、`duplicate_event` 3、`quarantined` 3 ＝ 產生器預測（另有 M3 的 `duplicate_file` 1）；告警無狀態變化、ERROR 0、模擬器 58 輪違規 0、DLQ 0 → docs/07 §8「異常處理率 100%、無資料毀損」。
+- **Prod（2026-12-13）**：部署前後檢查、dry-run 雜湊＝本機、`positions` 段 `edi.files 0`、P1（告警、ERROR 0、09:05 摘要違規 0、DLQ 0）通過。第一個 Prod 檔 12-16 06:37Z（GTIN）；**P2** 第一組完整序列 `sh_F5F69XFNR2RN79NY1NQ6BV9E31`（GTIN／LOAD 12-18、DISC 12-24、GTOT 12-25 06:10Z）待 12-25 以後確認（§13）。
+
+教訓（P2d）：
+- **寫出時間＝時間窗結束後 20 分鐘**（`:20` 寫 `[-:30, :00)`、`:50` 寫 `[:00, :30)`）：13:06 的事件在 13:50 寫出，不是「下一個 `:20`／`:50`」。事件發生到可查最多約 50 分鐘。
+- **archive／quarantine 的 `dt=` 是處理日**：一天最後一個時間窗的檔落在隔天目錄 → 按日比對時要納入兩天，並排除手動測試檔。
+- **反向測試要看失敗原因**：`aws s3 cp --quiet` 連錯誤訊息也不印（只看得到 `exit=1`）→ 用 `s3api put-object 2>&1` 確認是 `no identity-based policy allows`，而不是 SCP、RCP 或 KMS。
+- **沒有 `s3:ListBucket` 時，S3 對不存在的物件回 403**（不洩漏存在與否）→ 解析器分不出「已經處理過（重複投遞）」與「權限錯誤」；加上只限 `edi/inbound/*` 的 `ListBucket` 後回 404，重複投遞不會進 DLQ。
+- **staff API 的手動驗證**：模擬器帳號的密碼不能手動讀 → Admin 直接 `lambda invoke` get-shipment，payload 自帶 `requestContext.authorizer.jwt.claims`（`scope: brewline/admin`）；只測 handler 與資料層，Gateway 授權由 CI 的 HTTP 反向測試涵蓋。
+- **純函數產生器讓驗證變成對帳**：異常在哪一天、哪個檔、會收到幾封信都能事先算出；沒收到預期的信才是問題。
+- 規格的 P2 候選（「ETD 12-19」）是概估；實際以產生器 dry-run 為準。
+
 ## 11. 新增與修訂的決策 / New & Revised ADRs
 
 | ADR | 標題 | 狀態 | 決策摘要 |
@@ -1175,7 +1224,7 @@ P2c 是 P2b 海運資料的**只讀消費者**：投影函數多讀貨運資料�
 | ADR-027 | 訂單狀態機與 staff 端點 | Accepted（2026-11-13） | 狀態以 DynamoDB 為準；一個交易＝訂單（樂觀鎖：原狀態）＋庫存；staff 函數不扮演租戶角色、無 Put／Delete（§10.9） |
 | ADR-026 | 事件層：Streams → Lambda → EventBridge | Accepted（2026-11-13） | 台北沒有 Pipes／Archive；自訂 bus、白名單 detail、`event_id` 去重、Logs 規則留存、DLQ SSE-SQS（§10.10） |
 | ADR-031 | 溯源（docs/04）範圍與設計（S2 決策 D1–D9） | Accepted（2026-11-18） | D1 S2＝生豆批次（8 個種子）＋烘焙批次＋QR＋公開頁＋staff 追溯＋召回＋模擬烘焙廠；航程（SHP）、天氣（PRC）、換批、召回寄信延後。D2 公開頁＝S3 預先產生的白名單 JSON 投影（事件觸發），讀取路徑沒有 Lambda／API／DynamoDB。D3 CloudFront 統一費率 **Free 方案**（WAF＋IP 速率限制＋DDoS，`AWS::PricingPlanManager::Subscription`）；快取用 `Cache-Control: max-age=300`；不合格時退回 pay-as-you-go 不掛 WAF。D4 us-east-1 `edge`（ACM、CLOUDFRONT web ACL）→ config → 台北 `trace`（bucket、OAC、distribution、方案訂閱）；describe-type 實測台北可建 Distribution／Subscription、不能建 ACM。D5 鄰接清單，不加 GSI2。D6 `brewline/roastery` scope＋`simulator-roastery` 群組，伺服器端 synthetic 保護。D7 補貨（樂觀鎖）。D8 模擬操作員節奏（同一輪確認 90%、16:05 排烘、隔天烘焙／出貨、2 天後完成）。D9 QR 128-bit、召回 admin only（§10.17）。**2026-11-20 全部實作完成**（S2a–S2d，§10.17–§10.20）。**TRC-F-004 海運旅程於 P2c 實作（2026-12-04，§10.23）**：投影 schema 2 加 `voyage`／`attributions`，仍只由 Roasted／Recalled 觸發 |
-| ADR-032 | P2 資料設計（D1–D12）與資料湖基礎 | Accepted（2026-11-20；P2a、P2a-2、P2b 已實作；P2b-spike 2026-12-03 結束） | D1 公開頁海運旅程用模擬航程（真實港口、虛構船名與貨櫃號、`demo`）；D2 aisstream 只在 Dev spike 7 天、不進 Prod；D3 raw → curated 用 Athena UNLOAD（Step Functions Standard，先清分區）；D4 Glue 由 CDK 定義、partition projection、不用 crawler、不開 Lake Formation；D5 SSE-KMS 沿用資料層 CMK＋Bucket Key；D6 訂單事件經 Firehose 進 `raw/events/`；D7 專用 workgroup（強制設定、Prod 1 GB／Dev 100 MB）；**D8（修訂）每模組一個 DLQ＋告警**（lake／shipment／procurement）；D9 aisstream spike 每 30 分、256 MB、120 秒；D10 儀表板預先計算；D11 溯源頁航跡同源 SVG；D12 EDI（IFTSTA）依 UNECE 公開目錄自行設計。另：Glue 目錄不加密（帳號層級單例）；bucket policy 用 `Null`＋`StringNotEquals`；`describe-type` 判讀規則（§2）。P2a-2：input transformer 結尾 `\n`（Dev 實測通過）、只收兩種訂單事件、不新增告警、Bucket Key 的 KMS 加密內容＝bucket ARN。**P2b 補充 E1–E12（2026-11-21，已實作）**：港口依批次補為 10 個（TW 沒有海運）、只做直航、每批次 28 天一櫃、訂艙走公開 API、位置寫 `raw/positions/source=sim/`、同一個 run 函數＋30 分排程、S3 → EventBridge（L1）、Streams 發布 `Vessel*`、DCSA T&T 2.2.0 只做 `DEPA`／`ARRI`、Dev ×24、虛構識別碼（`DMQU`）、ETA、不回補。**P2b-spike 結論（2026-12-03）**：不採用 aisstream（7 天：執行成功率 69%、連線 30%、握手中位數 24 秒；6 個出口港只有 PABLB 有資料，TWKHH 0）；stack 刪除、key 撤銷，資料由 30 天生命週期刪除；ADR-007 由 D1／D2 取代。**P2c 補充 F1–F9（2026-11-27 定案，2026-12-04 實作，§10.23）**：烘焙批次推定對應「`ata` 早於烘焙日 00:00（台北）的最後一個已抵達貨運」、synthetic 一致；公開欄位最小集合、航跡 ≤ 100 點；只由烘焙／召回事件觸發；`sea`／`domestic`／`none`、不顯示 ETA；航程一律 `demo`；schema 2 不回補；Query 只能取邊的欄位。詳見 docs/14（§10.21–§10.23） |
+| ADR-032 | P2 資料設計（D1–D12）與資料湖基礎 | Accepted（2026-11-20；P2a、P2a-2、P2b 已實作；P2b-spike 2026-12-03 結束） | D1 公開頁海運旅程用模擬航程（真實港口、虛構船名與貨櫃號、`demo`）；D2 aisstream 只在 Dev spike 7 天、不進 Prod；D3 raw → curated 用 Athena UNLOAD（Step Functions Standard，先清分區）；D4 Glue 由 CDK 定義、partition projection、不用 crawler、不開 Lake Formation；D5 SSE-KMS 沿用資料層 CMK＋Bucket Key；D6 訂單事件經 Firehose 進 `raw/events/`；D7 專用 workgroup（強制設定、Prod 1 GB／Dev 100 MB）；**D8（修訂）每模組一個 DLQ＋告警**（lake／shipment／procurement）；D9 aisstream spike 每 30 分、256 MB、120 秒；D10 儀表板預先計算；D11 溯源頁航跡同源 SVG；D12 EDI（IFTSTA）依 UNECE 公開目錄自行設計。另：Glue 目錄不加密（帳號層級單例）；bucket policy 用 `Null`＋`StringNotEquals`；`describe-type` 判讀規則（§2）。P2a-2：input transformer 結尾 `\n`（Dev 實測通過）、只收兩種訂單事件、不新增告警、Bucket Key 的 KMS 加密內容＝bucket ARN。**P2b 補充 E1–E12（2026-11-21，已實作）**：港口依批次補為 10 個（TW 沒有海運）、只做直航、每批次 28 天一櫃、訂艙走公開 API、位置寫 `raw/positions/source=sim/`、同一個 run 函數＋30 分排程、S3 → EventBridge（L1）、Streams 發布 `Vessel*`、DCSA T&T 2.2.0 只做 `DEPA`／`ARRI`、Dev ×24、虛構識別碼（`DMQU`）、ETA、不回補。**P2b-spike 結論（2026-12-03）**：不採用 aisstream（7 天：執行成功率 69%、連線 30%、握手中位數 24 秒；6 個出口港只有 PABLB 有資料，TWKHH 0）；stack 刪除、key 撤銷，資料由 30 天生命週期刪除；ADR-007 由 D1／D2 取代。**P2c 補充 F1–F9（2026-11-27 定案，2026-12-04 實作，§10.23）**：烘焙批次推定對應「`ata` 早於烘焙日 00:00（台北）的最後一個已抵達貨運」、synthetic 一致；公開欄位最小集合、航跡 ≤ 100 點；只由烘焙／召回事件觸發；`sea`／`domestic`／`none`、不顯示 ETA；航程一律 `demo`；schema 2 不回補；Query 只能取邊的欄位。**P2d 補充 R1–R4、H1–H8、D1–D9（2026-12-07 定案；PR #109、#110，§10.24）**：IFTSTA 依 UNTDID D.24A（SG5）＋Rec 24 Rev. 6.1＋Rec 19、只做報文層；4 種設備狀態 → DCSA `GTIN`／`LOAD`／`DISC`／`GTOT`；設備事件放 `SHIP#`（與運輸事件同一條時間軸）；兩層冪等（檔案雜湊標記＋決定性 `eventID`）；預期失敗 → quarantine＋`EdiParseFailed`（Outbox）→ `ops-alerts`，非預期失敗 → `shipment-dlq`；單一 Lambda、不用 Step Functions；四種異常注入（Prod 0）；不新增告警；目錄與代碼表不進 repo（D.24A 授權）。詳見 docs/14（§10.21–§10.24） |
 | ADR-030 | 模擬器（docs/07）範圍與設計（S1 決策 D1–D9） | Accepted（2026-11-17） | D1 S1＝租戶＋訂單＋重複下單異常；生豆／烘焙批次 → S2（溯源），貨櫃／DCSA／IFTSTA／EDI 異常 → S3（P2）。D2 專用 `simulator` app client（`ADMIN_USER_PASSWORD_AUTH`）＋每人隨機密碼存 SSM SecureString（CMK）；pre token 限制此 client 只發 scope 給 `simulator` 群組。D3 部署時 custom resource 建 40 個使用者（先啟用 30，每月依日期啟用 1–2）；執行函數只有 `AdminInitiateAuth`。D4 Dev、Prod 都跑（Prod 每天 5–40、Dev 2–6；每筆 1–3 個商品 × 1–5 kg；跳過庫存偏低）；首次部署 `paused`。D5 S1 不推進訂單（逾時取消），S2 再設計烘焙廠操作員。D6 `synthetic: true` 由伺服器依 `cognito:groups` 標記於訂單與事件。D7 `state` 參數只在首次建立時寫入（Dev 可由 Developer 切換）、`config` 由 CDK 管理；`scp-budget-lockdown` 加 `cognito-idp:AdminInitiateAuth`。D8 台北 08:05–19:05 每小時；冪等鍵＝hash(種子, 日期, 小時, 序號)；重現性以 dry-run 計畫雜湊驗證。D9 不建自訂指標；預期失敗即函數錯誤 → `Errors` 告警；每帳號告警 ≤ 10。前置：S0（RSK-017）完成。**D9 修訂（2026-11-20）**：CloudWatch 告警免費額度 10 個是**全組織**共用（含管理帳號；Free Tier 頁 `Global-CW:AlarmMonitorUsage` 實測），每帳號 ≤ 10 的前提不成立 → 改為管控組織總數、告警費預算 ≤ USD 2／月、每環境 ≤ 13（P2 每模組一個 DLQ 告警，ADR-032 D8）；**不合併 DLQ**（§10.20） |
 
 | 風險 | 內容 | L | I | 緩解 |
@@ -1184,7 +1233,7 @@ P2c 是 P2b 海運資料的**只讀消費者**：投影函數多讀貨運資料�
 | RSK-015 | 撤銷的帳號在 access token 到期前（≤ 15 分）仍可呼叫 API；staff MFA 無法由 Cognito 強制 | M | M | Token **15 分鐘**（A2a，原 60 分）；部署後驗證偵測 staff 未設 TOTP；A2 起高風險操作在 Lambda 再查使用者狀態 |
 | RSK-016 | A3 之前已預留的庫存不會自動釋放；單筆最多預留 500 kg，可能佔滿某商品 | M | M | 不開放註冊；路由限流；**A3c staff 可取消、A3d 未確認訂單自動取消並釋放（Dev 10 分／Prod 48 小時）**；剩餘：48 小時內仍可佔住庫存 |
 | RSK-017 | 自訂 bus 沒有資源政策：同帳號內有 `events:PutEvents` 的身分可偽造 `brewline.ordering` 事件（例如假的 `OrderCreated` 會啟動逾時工作流，但取消前會讀 DynamoDB，影響有限） | L | M | **已緩解（S0，2026-11-17）**：bus 資源政策 Deny 白名單以外的 `PutEvents`（§10.10）。剩餘：SSO Admin 與 CloudFormation 執行角色（可改政策）仍可發布 |
-| RSK-018 | 模擬器帳號 custom resource 有 `AdminCreateUser`／`AdminSetUserPassword`／`AdminAddUserToGroup`（IAM 無法依群組或使用者限制）：能修改此函數或其角色的身分，理論上可以重設 staff 密碼或把帳號加進 staff | L | M | 函數只由 CloudFormation provider 呼叫；修改需要 CI 部署或 Admin；Developer 只在 Dev 且不能改 Lambda／IAM；執行中的模擬器函數**只有** `AdminInitiateAuth`（S1b，政策模擬驗證）；P2b 起另有 `s3:PutObject` 只限 `raw/positions/source=sim/*`（不影響 Cognito 權限，政策模擬驗證不能寫 `source=ais/`、`raw/events/`，不能讀或刪）；`verify-simulator-stack.sh` 檢查模擬帳號不在 staff 群組 |
+| RSK-018 | 模擬器帳號 custom resource 有 `AdminCreateUser`／`AdminSetUserPassword`／`AdminAddUserToGroup`（IAM 無法依群組或使用者限制）：能修改此函數或其角色的身分，理論上可以重設 staff 密碼或把帳號加進 staff | L | M | 函數只由 CloudFormation provider 呼叫；修改需要 CI 部署或 Admin；Developer 只在 Dev 且不能改 Lambda／IAM；執行中的模擬器函數**只有** `AdminInitiateAuth`（S1b，政策模擬驗證）；P2b 起另有 `s3:PutObject` 只限 `raw/positions/source=sim/*`（不影響 Cognito 權限，政策模擬驗證不能寫 `source=ais/`、`raw/events/`，不能讀或刪）；P2d 起再加 `s3:PutObject` 只限 `edi/inbound/*`（政策模擬驗證不能寫 `edi/archive/`、`edi/quarantine/`，不能讀或刪 inbound，§10.24）；`verify-simulator-stack.sh` 檢查模擬帳號不在 staff 群組 |
 | RSK-019 | 公開溯源頁若輸出錯誤欄位，可能洩漏租戶或訂單資訊 | L | M | 公開資料只來自寫入時的白名單投影（S2c，以建構而非刪減實作、單元測試搜尋內部欄位）；租戶角色讀不到 `ROAST#`／`LOT#`；公開讀取路徑沒有資料庫權限；驗收搜尋租戶 ID、Email 結果為 0；P2c（§10.23）讀取範圍擴大到 `SHIP#…/META`（含訂艙號、貨櫃號）→ `voyage` 同樣以建構產生、單元測試與 `verify-trace-stack.sh` 搜尋 `BLDEMO`／`DMQU`／`SIMV-`／`sh_` 為 0 |
 | RSK-013 | 主要區域無 Macie，無法自動偵測 S3 中的個資 | L | L | 個資只存 DynamoDB；DATA-011/012 設計層預防；資料湖 DQ 檢查加入 Email／電話格式偵測 |
 
@@ -1242,6 +1291,9 @@ P2c 是 P2b 海運資料的**只讀消費者**：投影函數多讀貨運資料�
 | 06 §8 | `SHIP#<voyage_id>` 改為 `SHIP#<shipment_id>`（**貨運**＝一筆訂艙搭一個航次；航次號是屬性）；不用 MMSI，改 `vessel_id = SIMV-nn`；新增邊 `LOT#…/SHIP#…`、`VESSEL#…/VOY#…`（不加 GSI）；運輸事件依 DCSA T&T 2.2.0（只有 `DEPA`／`ARRI`）；航程 **5–30 天**（直航實際值，規格原寫 15–40 天） |
 | 07 SIM-F-004–006 | SIM-F-004 改為「模擬航程」：虛構船名、決定性種子、每批次 28 天一櫃，訂艙經公開 API（不是附在真實航次上，ADR-032 D1）；SIM-F-005 擁有者代碼 `DMQU`（BIC 公開查詢查無）；SIM-F-006 P2b 只產生位置，偵測器產生 `DEPA`／`ARRI`，設備事件（gate-in、裝船、卸船、gate-out）延到 P2d（IFTSTA） |
 | 12 DS-09、DS-10 | DS-09 UN/LOCODE：只用種子檔的 10 個代碼，並以 WPI 的 UN/LOCODE 欄位交叉比對；DS-10 WPI：實際取得版本與 sha256 記在 §2 與 `ports.json` |
+| 06 §2、§5、§6、§8–§11 | **P2d 已直接修改 docs/06**（§10.24）：設備事件放 `SHIP#<shipment_id>`（不是 `CNTR#`，H1）；EDI 流程改為單一 Lambda＋quarantine＋`EdiParseFailed`（不是 Step Functions＋SQS DLQ，H3）；SHP-F-006／007、SHP-N-004（兩層冪等，H7）；「5 分鐘內告警」只適用檔案本身的錯誤（H4） |
+| 07 §1–§3、§5 | **P2d 已直接修改 docs/07**：「真實航次」改為模擬航程（ADR-032 D1，H2）；產生流程改為航程產生器＋`positions` 段寫 IFTSTA；異常注入的預期反應改為實際做法（格式錯誤 → quarantine＋通知；late＝實際時間 > 24 小時，H8） |
+| 12 §1、§3 | **P2d 已直接修改 docs/12**：DS-08 寫明 DCSA T&T 2.2.0（Apache 2.0）；新增 DS-11（UNTDID D.24A、Rec 24 Rev. 6.1、Rec 19；目錄不進 repo，H6）；EDI 保留改為 archive 365 天、quarantine 90 天、inbound 14 天（H5） |
 
 ---
 
@@ -1313,7 +1365,10 @@ P2c 是 P2b 海運資料的**只讀消費者**：投影函數多讀貨運資料�
 | 2026-12-26 後 | P2c Prod P3：第一個 `kind sea` 公開頁（L-2026-007，`arrived_on 2026-12-25`；Prod Admin 只讀，§10.23） |
 | jest 支援 glob 14 後 | Dependabot 警示 #9、#10（`glob`，dev-only）已 dismiss：jest 需要 `glob ^13`，修補只在 14.x → 屆時重新評估。**2026-12-06 新增 #16（infra）、#18（services）**：`glob` ≤ 14.0.5 都受影響、公告沒有修補版本 → Dependabot 的安全更新 job 每次 push 都失敗（不影響 CI／部署）；12-07 dismiss（Risk is tolerable：dev-only、jest 測試覆蓋率工具鏈） |
 | aws-cdk-lib 改打包 minimatch ≥ 11.0.10 後 | Dependabot 警示 #17（`minimatch`，Low，infra）：是 `aws-cdk-lib` **內部打包**的那一份（lockfile `inBundle: true`，11.0.9），npm `overrides` 改不到 → #106 被 Dependabot 以「不能再更新」關閉；只在 `cdk synth`（CI、本機）使用、不打包進 Lambda、比對樣式都是自己寫的 → 12-07 dismiss（Risk is tolerable）。之後 aws-cdk-lib 的 Dependabot PR 合併時確認內部版本。另：infra 頂層的 minimatch（dev）仍是 11.0.9（services 是 11.0.10，#107），不影響執行環境 |
-| P2 | 下一步：P2d IFTSTA（D12）→ 採購分析 P2e–P2f（docs/05；`procurement-dlq`）；curate 工作流（Athena UNLOAD，D3）在 P2e 第一個使用者出現時建立 |
+| ✅ 2026-12-08 | P2d PR A1 解析器（§10.24，PR #109）：Dev M2′／M4′／404／重複檔、M0；Prod P1 |
+| ✅ 2026-12-13 | P2d PR A2 模擬產生器（§10.24，PR #110）：Dev M0–M7、5 天對帳（解析結果＝預測）；Prod 部署前後、P1 |
+| 2026-12-25 後 | P2d Prod P2：第一組完整設備事件序列 `sh_F5F69XFNR2RN79NY1NQ6BV9E31`（GTOT 12-25 06:10Z，台北 14:50 寫出）；`edi/quarantine/` 0、`EdiParseFailed` 0（Prod Admin 只讀，§10.24）。第一個 Prod 檔 12-16 06:37Z（GTIN） |
+| P2 | 下一步：採購分析 P2e–P2f（docs/05；`procurement-dlq`）；curate 工作流（Athena UNLOAD，D3）在 P2e 第一個使用者出現時建立 |
 | ✅ 2026-11-23 | P2b-spike 前置：aisstream API key（本人以 GitHub 登入建立）存 Dev SSM SecureString `/brewline/dev/ais/api-key`（資料層 CMK、Standard、版本 1）；正向 Dev Admin 解密長度正確（不印值）；反向 Developer `--with-decryption` → `kms:Decrypt … no identity-based policy allows`（不解密看得到名稱） |
 | ✅ 2026-11-26 | Developer 許可集加 `AlarmsReadOnly`（`cloudwatch:DescribeAlarms`／`DescribeAlarmHistory`，台北限定，§3） |
 | ✅ 2026-11-23 | 管理帳號 Secrets Manager 的 USD 0.00003：18 個已啟用區域 secret 皆 0（含排定刪除）；費用全是 `APIRequest`（東京 3＋us-east-1 3 次），CloudTrail 顯示是 `resource-explorer-2` 的 `ListSecrets`（管理帳號有 Resource Explorer 索引，免費）→ 不需處理。附帶：Prod 台北每天 4 次 `ListSecrets` 來自 `configLambdaExecution`（FSBP `SecretsManager.*` 的 Config 定期規則），組織 11 月合計約 USD 0.00036 |
@@ -1358,3 +1413,7 @@ P2c 是 P2b 海運資料的**只讀消費者**：投影函數多讀貨運資料�
 - 執行期依賴（Powertools、aws-sdk）部署後的健康檢查：等下一個整點（模擬器 `:05`）→ ① `describe-alarms --alarm-name-prefix brewline-<env>-` 全部 `OK`；② `filter-log-events --filter-pattern '{ $.level = "ERROR" }'` 筆數 0；③ `{ $.message = "simulated hour" }` 的摘要違規 0。Powertools 的 JSON 日誌**不要用全文搜尋**：`?violation` 會比對到正常的 `"violation":0`；JSON 日誌格式下平台紀錄是 `platform.report`，沒有純文字 `REPORT`（2026-12-07）。
 - 被 Reject 的 Prod 部署在 Actions 清單顯示為 failure（0 個步驟執行），`GET …/actions/runs/<id>/approvals` 會顯示 `rejected`。
 - 主控台中文翻譯對照：Trail＝線索、Sample findings＝問題清單範本、Configuration＝組態、Central configuration＝中央組態。
+- 部署後健康檢查若跨夜或跨天：加查 `describe-alarm-history --history-item-type StateUpdate --start-date <部署時間>`（現在 `OK` 不代表期間沒響過）。`describe-alarm-history` **沒有** `--alarm-name-prefix` → 用 `--query "AlarmHistoryItems[?starts_with(AlarmName,'brewline-<env>-')]"`（2026-12-08）。
+- AWS CLI v2 自動分頁時 `--query` **套用在每一頁**：`length(events)` 會印出多行數字（bash 加總時語法錯誤）→ 計數改用 `--query 'events[].eventId' --output text | wc -w`（2026-12-08）。
+- EDI（§10.24）：要重新處理同一個檔，必須先由 Admin 刪除 `EDIFILE#<sha256>/META` 標記（檔案層冪等先擋）；解析器沒有 Delete，測試事件也由 Admin 刪除。模擬器暫停的時間如果涵蓋某筆貨運的整個訂艙窗，該貨運不會建立，恢復後它的 EDI 檔會 `reference_not_found`（每檔一封信，屬於預期）。EDI 計畫：`aws lambda invoke … --payload '{"edi":"dryRun","date":"YYYY-MM-DD"}'`（UTC 日；Admin）。
+- 反向測試的上傳一律看錯誤原因：`aws s3 cp --quiet` 失敗時不印訊息 → 用 `aws s3api put-object … 2>&1`（2026-12-09）。
