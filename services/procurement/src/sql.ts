@@ -131,7 +131,62 @@ function openMeteo(): CurateSql {
   return { table: spec.curatedTable, dq, unload };
 }
 
-const BUILDERS: Record<SourceId, () => CurateSql> = { 'cbc-fx': cbcFx, 'open-meteo': openMeteo };
+/** 咖啡價格範圍（美分／磅）與月變動上限（規格 §3.4 預設）/ Coffee price range (US cents/lb) and max month-over-month change. */
+const COFFEE_RANGE = { min: 10, max: 1000 } as const;
+const COFFEE_MAX_JUMP = 0.5;
+
+/**
+ * IMF PCPS：鍵＝(series, period)。`period` 是 `YYYY-Mmm`（例 `2026-M11`）→ 每月第一天的 date。
+ * 範本不能含 `{` `}` `\`（States.Format）→ 月份格式用 length／substr 檢查，不用正規表示式。
+ * 跳動：同一序列與前一個月（候選與上一個快照合併後排序）相比 > 50%。
+ * IMF PCPS: key = (series, period); `YYYY-Mmm` → first day of the month. Jump: > 50% vs the previous month of the same series.
+ */
+function imfPcps(): CurateSql {
+  const spec = SOURCES['imf-pcps'];
+  const raw = `${RAW_DATABASE}.${spec.rawTable}`;
+  const cur = `${CURATED_DATABASE}.${spec.curatedTable}`;
+  const prevSnapshot = `(SELECT max(snapshot) FROM ${cur} WHERE snapshot < '${DT_MARKER}')`;
+  const month = "try(CAST(concat(substr(period, 1, 4), '-', substr(period, 7, 2), '-01') AS date))";
+  const validPeriod = "(length(period) = 8 AND substr(period, 5, 2) = '-M')";
+  const dq = [
+    'WITH cand AS (',
+    `  SELECT series, period, value, injected, CASE WHEN ${validPeriod} THEN ${month} END AS month, try_cast(value AS double) AS v`,
+    `  FROM ${raw} WHERE dt = '${DT_MARKER}'`,
+    '), prev AS (',
+    `  SELECT series, month, usc_per_lb AS v FROM ${cur} WHERE snapshot = ${prevSnapshot}`,
+    '), seq AS (',
+    "  SELECT series, month, max(v) AS v, 'c' AS src FROM cand WHERE month IS NOT NULL AND v IS NOT NULL GROUP BY series, month",
+    '  UNION ALL',
+    "  SELECT p.series, p.month, p.v, 'p' AS src FROM prev p",
+    '  WHERE NOT EXISTS (SELECT 1 FROM cand c WHERE c.series = p.series AND c.month = p.month)',
+    '), lagged AS (',
+    '  SELECT src, v, lag(v) OVER (PARTITION BY series ORDER BY month) AS pv FROM seq',
+    ')',
+    'SELECT',
+    '  (SELECT count(*) FROM cand) AS n_rows,',
+    '  (SELECT count_if(series IS NULL OR period IS NULL OR value IS NULL) FROM cand) AS n_null,',
+    '  (SELECT count_if(period IS NOT NULL AND month IS NULL) FROM cand) AS n_bad_date,',
+    `  (SELECT count_if(value IS NOT NULL AND (v IS NULL OR v < ${COFFEE_RANGE.min} OR v > ${COFFEE_RANGE.max})) FROM cand) AS n_out_of_range,`,
+    '  (SELECT count(*) FROM (SELECT series, period FROM cand GROUP BY series, period HAVING count(DISTINCT value) > 1)) AS n_conflict,',
+    `  (SELECT count_if(src = 'c' AND pv IS NOT NULL AND pv > 0 AND abs(v - pv) / pv > ${COFFEE_MAX_JUMP}) FROM lagged) AS n_jump,`,
+    "  (SELECT count_if(injected = 'true') FROM cand) AS n_injected",
+  ].join('\n');
+  const unload = [
+    'UNLOAD (',
+    '  SELECT series, month, usc_per_lb, retrieved_at FROM (',
+    '    SELECT series, month, usc_per_lb, retrieved_at, row_number() OVER (PARTITION BY series, month ORDER BY retrieved_at DESC) AS rn FROM (',
+    `      SELECT series, month, usc_per_lb, retrieved_at FROM ${cur} WHERE snapshot = ${prevSnapshot}`,
+    '      UNION ALL',
+    `      SELECT series, CAST(concat(substr(period, 1, 4), '-', substr(period, 7, 2), '-01') AS date), CAST(value AS double), CAST(from_iso8601_timestamp(retrieved_at) AS timestamp)`,
+    `      FROM ${raw} WHERE dt = '${DT_MARKER}'`,
+    '    )',
+    '  ) WHERE rn = 1',
+    `) TO 's3://${BUCKET_MARKER}/${curatedPrefix(spec.curatedTable)}snapshot=${DT_MARKER}/' WITH (format = 'PARQUET', compression = 'SNAPPY')`,
+  ].join('\n');
+  return { table: spec.curatedTable, dq, unload };
+}
+
+const BUILDERS: Record<SourceId, () => CurateSql> = { 'cbc-fx': cbcFx, 'open-meteo': openMeteo, 'imf-pcps': imfPcps };
 
 export function curateSql(source: SourceId): CurateSql {
   return BUILDERS[source]();

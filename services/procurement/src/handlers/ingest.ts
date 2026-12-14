@@ -7,7 +7,7 @@ import { ListObjectsV2Command, PutObjectCommand, S3Client } from '@aws-sdk/clien
 import { z } from 'zod';
 import { dataQualityFailed, dataStale } from '../events';
 import { freshnessSql, judge, latestSnapshot } from '../freshness';
-import { CURATED_DATABASE, INJECTIONS, SOURCE_IDS, SourceId, curatedPrefix, utcDate } from '../model';
+import { CURATED_DATABASE, INJECTIONS, SOURCE_IDS, SourceId, curatedPrefix, isSourceId, utcDate } from '../model';
 import { gzipJsonl, quarantineKey, rawKey, sha256Hex } from '../raw-writer';
 import { SOURCES } from '../sources';
 
@@ -85,7 +85,18 @@ async function publish(entries: PutEventsRequestEntry[]): Promise<void> {
   if ((out.FailedEntryCount ?? 0) > 0) throw new Error(`PutEvents failed for ${out.FailedEntryCount} entries`);
 }
 
+/** 環境變數 ENABLED_SOURCES（逗號分隔；CDK 由 config 設定）/ Enabled sources, set by CDK from config. */
+export function enabledSources(): SourceId[] {
+  const list = env('ENABLED_SOURCES').split(',').map((s) => s.trim()).filter(Boolean);
+  const bad = list.filter((s) => !isSourceId(s));
+  if (bad.length > 0) throw new Error(`unknown source in ENABLED_SOURCES: ${bad.join(',')}`);
+  return list as SourceId[];
+}
+
 async function ingest(e: Extract<IngestEvent, { source: SourceId }>, now: Date, eventTime: Date): Promise<IngestSummary> {
+  // 這個環境沒有啟用的來源（例：Prod 在 IMF 書面確認前）→ 拒絕，不連外部、不寫任何東西。
+  // Sources not enabled here (e.g. IMF in Prod before written confirmation) are rejected without any I/O.
+  if (!enabledSources().includes(e.source)) throw new Error(`source ${e.source} disabled in this environment`);
   const spec = SOURCES[e.source];
   const bucket = env('LAKE_BUCKET');
   const injected = e.inject !== undefined;
@@ -95,7 +106,7 @@ async function ingest(e: Extract<IngestEvent, { source: SourceId }>, now: Date, 
     if (!testHooksAllowed()) throw new Error('injection disabled in this environment');
     body = spec.injection(e.inject);
   } else {
-    const res = await fetcher(spec.url(now, e.backfill === true), { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS), headers: { accept: 'application/json' } });
+    const res = await fetcher(spec.url(now, e.backfill === true), { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS), headers: { accept: spec.accept } });
     // 非 2xx 是來源或網路問題（非預期）→ 丟錯重試 / Non-2xx is unexpected → throw and retry.
     if (!res.ok) throw new Error(`${e.source}: HTTP ${res.status}`);
     body = await res.text();
@@ -151,7 +162,8 @@ async function listSnapshots(bucket: string, table: string): Promise<string[]> {
 async function freshness(now: Date, eventTime: Date): Promise<IngestSummary> {
   const bucket = env('LAKE_BUCKET');
   const entries: PutEventsRequestEntry[] = [];
-  for (const source of SOURCE_IDS) {
+  const sources = enabledSources();
+  for (const source of sources) {
     const spec = SOURCES[source];
     const snapshot = latestSnapshot(await listSnapshots(bucket, spec.curatedTable));
     const last = snapshot ? await athenaScalar(freshnessSql(spec, CURATED_DATABASE, snapshot)) : undefined;
@@ -162,7 +174,7 @@ async function freshness(now: Date, eventTime: Date): Promise<IngestSummary> {
     }
   }
   await publish(entries);
-  return { outcome: 'freshness', checked: SOURCE_IDS.length, stale: entries.length };
+  return { outcome: 'freshness', checked: sources.length, stale: entries.length };
 }
 
 export async function handler(event: unknown): Promise<IngestSummary> {

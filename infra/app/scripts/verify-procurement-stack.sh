@@ -11,11 +11,16 @@ env_name="${1:?usage: verify-procurement-stack.sh <dev|prod> <outputs.json>}"
 outputs="${2:?usage: verify-procurement-stack.sh <dev|prod> <outputs.json>}"
 region=ap-east-2
 stack="brewline-${env_name}-procurement"
+# 啟用的來源＝config `procurement.sources`（IMF 在 Prod 等書面確認，規格 H1）/ Enabled sources per config.
 case "$env_name" in
-  dev)  want_termination_protection=false; want_hooks=true ;;
-  prod) want_termination_protection=true;  want_hooks=false ;;
+  dev)  want_termination_protection=false; want_hooks=true;  sources=(cbc-fx open-meteo imf-pcps) ;;
+  prod) want_termination_protection=true;  want_hooks=false; sources=(cbc-fx open-meteo) ;;
   *) echo "unknown env: $env_name" >&2; exit 2 ;;
 esac
+declare -A curated_of=([cbc-fx]=fx_usd_twd_daily [open-meteo]=origin_weather_daily [imf-pcps]=coffee_price_monthly)
+declare -A cron_of=([cbc-fx]='cron(35 17 ? * MON-FRI *)' [open-meteo]='cron(35 10 * * ? *)' [imf-pcps]='cron(35 10 ? * MON *)')
+has_imf=false; [[ " ${sources[*]} " == *" imf-pcps "* ]] && has_imf=true
+jlist() { printf '%s\n' "$@" | jq -R . | jq -sc .; }  # bash 陣列 → JSON 陣列 / bash array → JSON array
 
 fail=0
 check() { if [[ "$2" == "$3" ]]; then echo "✅ $1 = $2"; else echo "❌ $1 = $2 (expected $3)"; fail=1; fi; }
@@ -62,8 +67,9 @@ check "Ingest async on-failure → DLQ" "$(jq -r '.DestinationConfig.OnFailure.D
 # --- 3) 排程 / Schedules ---
 group="brewline-${env_name}-procurement"
 names=$(aws scheduler list-schedules --group-name "$group" --region "$region" --output json | jq -c '[.Schedules[].Name] | sort')
-check "Schedules in group" "$names" "[\"brewline-${env_name}-procurement-cbc-fx\",\"brewline-${env_name}-procurement-freshness\",\"brewline-${env_name}-procurement-open-meteo\"]"
-for s in cbc-fx open-meteo freshness; do
+want_names=(); for s in "${sources[@]}" freshness; do want_names+=("brewline-${env_name}-procurement-${s}"); done
+check "Schedules in group" "$names" "$(jlist "${want_names[@]}" | jq -c sort)"
+for s in "${sources[@]}" freshness; do
   sc=$(aws scheduler get-schedule --group-name "$group" --name "brewline-${env_name}-procurement-${s}" --region "$region" --output json)
   check "Schedule ${s} state"    "$(jq -r .State <<<"$sc")" "ENABLED"
   check "Schedule ${s} timezone" "$(jq -r .ScheduleExpressionTimezone <<<"$sc")" "Asia/Taipei"
@@ -72,9 +78,8 @@ for s in cbc-fx open-meteo freshness; do
   check "Schedule ${s} DLQ"      "$(jq -r '.Target.DeadLetterConfig.Arn // "none"' <<<"$sc")" "$dlq_arn"
 done
 # 時間與輸入（A2 補上 freshness，A1 漏驗）/ Expression and input per schedule (A2 adds freshness, missed in A1).
-for e in 'cbc-fx|cron(35 17 ? * MON-FRI *)|{"source":"cbc-fx"}' \
-         'open-meteo|cron(35 10 * * ? *)|{"source":"open-meteo"}' \
-         'freshness|cron(45 11 * * ? *)|{"check":"freshness"}'; do
+sched=(); for s in "${sources[@]}"; do sched+=("${s}|${cron_of[$s]}|{\"source\":\"${s}\"}"); done
+for e in "${sched[@]}" 'freshness|cron(45 11 * * ? *)|{"check":"freshness"}'; do
   IFS='|' read -r s want_expr want_input <<<"$e"
   sc=$(aws scheduler get-schedule --group-name "$group" --name "brewline-${env_name}-procurement-${s}" --region "$region" --output json)
   check "Schedule ${s} expression" "$(jq -r .ScheduleExpression <<<"$sc")" "$want_expr"
@@ -97,8 +102,12 @@ def=$(jq -r .definition <<<"$sm")
 check "Definition: no Lambda task" "$(jq '[.. | objects | select(.Resource? and (.Resource | tostring | test("lambda")))] | length' <<<"$def")" "0"
 check "Definition: input validated before SQL" "$(jq -r '.States.ValidateInput.Default' <<<"$def")" "InvalidInput"
 check "Definition: cbc-fx UNLOAD into snapshot=<dt>/" "$(jq -r '.States["Config_cbc-fx"].Parameters["unload.$"] | contains("curated/fx_usd_twd_daily/snapshot={}/")' <<<"$def")" "true"
-check "Definition: open-meteo UNLOAD into snapshot=<dt>/" "$(jq -r '.States["Config_open-meteo"].Parameters["unload.$"] | contains("curated/origin_weather_daily/snapshot={}/")' <<<"$def")" "true"
-check "Definition: sources routed" "$(jq -c '[.States.SelectSource.Choices[].Next] | sort' <<<"$def")" '["Config_cbc-fx","Config_open-meteo"]'
+for s in "${sources[@]}"; do
+  [[ "$s" == cbc-fx ]] && continue
+  check "Definition: ${s} UNLOAD into snapshot=<dt>/" "$(jq -r --arg c "Config_${s}" --arg t "curated/${curated_of[$s]}/snapshot={}/" '.States[$c].Parameters["unload.$"] | contains($t)' <<<"$def")" "true"
+done
+routes=(); for s in "${sources[@]}"; do routes+=("Config_${s}"); done
+check "Definition: sources routed" "$(jq -c '[.States.SelectSource.Choices[].Next]' <<<"$def")" "$(jlist "${routes[@]}")"
 check "Definition: every task catches → SendToDlq" "$(jq '[.States | to_entries[] | select(.value.Type == "Task" and .key != "SendToDlq" and ((.value.Catch // []) | map(.Next) | index("SendToDlq") | not))] | length' <<<"$def")" "0"
 # 最近 24 小時（只顯示）；部署後才判定失敗數 / Last 24 h for information; failures judged only after this deploy.
 failed=$(aws stepfunctions list-executions --state-machine-arn "$sm_arn" --status-filter FAILED --max-results 50 --region "$region" --output json | jq '.executions | length')
@@ -109,7 +118,7 @@ rule=$(aws events describe-rule --name "brewline-${env_name}-procurement-raw" --
 check "Raw rule on the default bus" "$(jq -r .EventBusName <<<"$rule")" "default"
 pat=$(jq -r .EventPattern <<<"$rule")
 check "Raw rule bucket = lake" "$(jq -c .detail.bucket.name <<<"$pat")" "[\"${lake}\"]"
-check "Raw rule key prefixes" "$(jq -c .detail.object.key <<<"$pat")" '[{"prefix":"raw/cbc-fx/dt="},{"prefix":"raw/open-meteo/dt="}]'
+check "Raw rule key prefixes" "$(jq -c .detail.object.key <<<"$pat")" "$(jlist "${sources[@]}" | jq -c 'map({prefix: "raw/\(.)/dt="})')"
 tgt=$(aws events list-targets-by-rule --rule "brewline-${env_name}-procurement-raw" --region "$region" --output json)
 check "Raw rule target = state machine" "$(jq -r '.Targets[0].Arn' <<<"$tgt")" "$sm_arn"
 check "Raw rule target input" "$(jq -r '.Targets[0].InputTransformer.InputTemplate' <<<"$tgt")" '{"key":<detail-object-key>}'
@@ -134,8 +143,10 @@ check "DLQ alarm → ops topic" "$(jq -r '.MetricAlarms[0].AlarmActions[0] // "n
 check "DLQ alarm OK → ops topic" "$(jq -r '.MetricAlarms[0].OKActions[0] // "none"' <<<"$alarm")" "$topic_arn"
 
 # --- 7) Glue 表 / Glue tables ---
-for t in "brewline_raw procurement_cbc_fx dt raw/cbc-fx/" "brewline_curated fx_usd_twd_daily snapshot curated/fx_usd_twd_daily/" \
-         "brewline_raw procurement_open_meteo dt raw/open-meteo/" "brewline_curated origin_weather_daily snapshot curated/origin_weather_daily/"; do
+tables=(); for s in "${sources[@]}"; do
+  tables+=("brewline_raw procurement_${s//-/_} dt raw/${s}/" "brewline_curated ${curated_of[$s]} snapshot curated/${curated_of[$s]}/")
+done
+for t in "${tables[@]}"; do
   read -r db tb key prefix <<<"$t"
   gt=$(aws glue get-table --database-name "$db" --name "$tb" --region "$region" --query Table --output json)
   check "${db}.${tb} projection" "$(jq -r '.Parameters."projection.enabled"' <<<"$gt")" "true"
@@ -178,6 +189,15 @@ check "Curate PutObject curated table"          "$(sim "$crole" s3:PutObject "${
 check "Curate PutObject quarantine/cbc-fx/"     "$(sim "$crole" s3:PutObject "${lake_arn}/quarantine/cbc-fx/dt=2026-12-14/x")" "allowed"
 check "Curate DeleteObject raw/open-meteo/"     "$(sim "$crole" s3:DeleteObject "${lake_arn}/raw/open-meteo/dt=2026-12-14/x")" "allowed"
 check "Curate PutObject weather table"          "$(sim "$crole" s3:PutObject "${lake_arn}/curated/origin_weather_daily/snapshot=2026-12-14/x")" "allowed"
+# IMF：Dev 有權限；Prod 在書面確認前沒有任何 IMF 權限、排程、表（P4）/ IMF: allowed in Dev; nothing at all in Prod (P4).
+if $has_imf; then want_imf=allowed; else want_imf=implicitDeny; fi
+check "Ingest PutObject raw/imf-pcps/ (${want_imf})"   "$(sim "$irole" s3:PutObject "${lake_arn}/raw/imf-pcps/dt=2026-12-14/x")" "$want_imf"
+check "Curate PutObject coffee table (${want_imf})"   "$(sim "$crole" s3:PutObject "${lake_arn}/curated/coffee_price_monthly/snapshot=2026-12-14/x")" "$want_imf"
+if ! $has_imf; then
+  # 不存在要看到 EntityNotFoundException（AccessDenied 不算「不存在」）/ Must be EntityNotFound, not AccessDenied.
+  gerr=$(aws glue get-table --database-name brewline_raw --name procurement_imf_pcps --region "$region" 2>&1 >/dev/null || true)
+  check "No IMF Glue table (P4)" "$(grep -o EntityNotFoundException <<<"$gerr" | head -1)" "EntityNotFoundException"
+fi
 check "Curate PutObject results athena/"        "$(sim "$crole" s3:PutObject "arn:aws:s3:::${results}/athena/x")" "allowed"
 check "Curate PutEvents brewline.data"          "$(sim "$crole" events:PutEvents "$bus_arn" --context-entries "$src_ctx")" "allowed"
 check "Curate SendMessage DLQ"                  "$(sim "$crole" sqs:SendMessage "$dlq_arn")" "allowed"
@@ -190,7 +210,8 @@ check "Curate lambda:InvokeFunction (neg)"      "$(sim "$crole" lambda:InvokeFun
 check "Curate Athena primary (neg)"             "$(sim "$crole" athena:StartQueryExecution "arn:aws:athena:${region}:${account}:workgroup/primary")" "implicitDeny"
 
 # --- 10) 有快照時：最新快照存在（沒有就略過）/ Latest snapshot, when there is one ---
-for tb in fx_usd_twd_daily origin_weather_daily; do
+for s in "${sources[@]}"; do
+  tb=${curated_of[$s]}
   snap=$(aws s3api list-objects-v2 --bucket "$lake" --prefix "curated/${tb}/" --delimiter / --region "$region" --output json \
     | jq -r '[(.CommonPrefixes // [])[].Prefix | capture("snapshot=(?<d>[0-9-]{10})/").d] | sort | last // empty')
   if [[ -n "$snap" ]]; then

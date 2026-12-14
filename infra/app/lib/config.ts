@@ -1,3 +1,5 @@
+import type { SourceId } from '../../../services/procurement/src/model';
+
 /**
  * BrewLine 環境設定 / Environment configuration.
  *
@@ -219,6 +221,12 @@ export interface ProcurementSettings {
    * Accept the test hooks (`inject`, `now`). Dev only.
    */
   readonly allowTestHooks: boolean;
+  /**
+   * 這個環境啟用的來源（排程、IAM 前綴、raw 規則、Glue 表、狀態機都只涵蓋這些）。
+   * IMF（`imf-pcps`）在 Prod 等 IMF 書面確認後才加（規格 H1、DATA-001）。
+   * Sources enabled in this environment. IMF joins Prod only after IMF's written confirmation.
+   */
+  readonly sources: readonly SourceId[];
 }
 
 export interface BrewlineEnv {
@@ -315,7 +323,7 @@ export const ENVIRONMENTS: Record<EnvName, BrewlineEnv> = {
       smokeTable: true,
       orderEventsLogRetentionDays: 7,
     },
-    procurement: { allowTestHooks: true }, // D8：Dev 手動注入 / Dev injection
+    procurement: { allowTestHooks: true, sources: ['cbc-fx', 'open-meteo', 'imf-pcps'] }, // D8：Dev 手動注入 / Dev injection
   },
   prod: {
     name: 'prod',
@@ -395,7 +403,8 @@ export const ENVIRONMENTS: Record<EnvName, BrewlineEnv> = {
       smokeTable: false,
       orderEventsLogRetentionDays: 30,
     },
-    procurement: { allowTestHooks: false }, // Prod 拒絕注入與 now / Prod rejects the test hooks
+    // Prod 拒絕注入與 now；IMF 等書面確認（2026-12-14 已寄信）/ Prod rejects the test hooks; IMF awaits written confirmation.
+    procurement: { allowTestHooks: false, sources: ['cbc-fx', 'open-meteo'] },
   },
 };
 
