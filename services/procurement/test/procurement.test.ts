@@ -465,6 +465,10 @@ describe('imf-pcps adapter (A3)', () => {
     expect(t.dq).toContain('v < 10 OR v > 1000');
     expect(t.dq).toContain('PARTITION BY series ORDER BY month');
     expect(t.dq).toContain('> 0.5');
+    // 跳動只看最近 24 個月（M10：1994-07 +51% 是真實行情）/ Jump only within the 24-month window.
+    expect(t.dq).toContain("month >= date_add('month', -23, date_trunc('month', CAST('@@DT@@' AS date)))");
+    expect(render(t.dq, { dt: '2026-12-14', bucket: 'lake' })).toContain("CAST('2026-12-14' AS date)");
+    expect(curateSql('cbc-fx').dq).not.toContain('date_add'); // 央行不變 / CBC unchanged
     expect(t.unload).toContain('PARTITION BY series, month ORDER BY retrieved_at DESC');
     expect(render(t.unload, { dt: '2026-12-14', bucket: 'lake' })).toContain("TO 's3://lake/curated/coffee_price_monthly/snapshot=2026-12-14/'");
   });

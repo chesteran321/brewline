@@ -1,5 +1,6 @@
 import { CURATED_DATABASE, RAW_DATABASE, SourceId, curatedPrefix } from './model';
 import { SOURCES } from './sources';
+import { IMF_PCPS_WINDOW_MONTHS } from './sources/imf-pcps';
 
 /**
  * curate 狀態機的 SQL 範本（規格 §3.4、D3／D4／D5）。CDK 把範本寫死在狀態機定義裡；執行時只代入 `dt`（來自 S3 key，
@@ -138,7 +139,10 @@ const COFFEE_MAX_JUMP = 0.5;
 /**
  * IMF PCPS：鍵＝(series, period)。`period` 是 `YYYY-Mmm`（例 `2026-M11`）→ 每月第一天的 date。
  * 範本不能含 `{` `}` `\`（States.Format）→ 月份格式用 length／substr 檢查，不用正規表示式。
- * 跳動：同一序列與前一個月（候選與上一個快照合併後排序）相比 > 50%。
+ * 跳動：同一序列與前一個月（候選與上一個快照合併後排序）相比 > 50%，**只檢查最近 24 個月**（擷取視窗，月份 ≥ dt 所在月 − 23）。
+ *   更早的歷史是官方已發布的定值，含真實極端行情（A3 M10：1994-07 阿拉比卡 +51%，巴西霜害）→ 只做空值、範圍、衝突檢查
+ *   （Chester 2026-12-14 決定）。lag 仍以完整序列計算，所以視窗第一個月會和視窗外的前一個月比較。
+ *   Jump is checked only for the last 24 months; older history (with real extremes such as 1994-07) is exempt.
  * IMF PCPS: key = (series, period); `YYYY-Mmm` → first day of the month. Jump: > 50% vs the previous month of the same series.
  */
 function imfPcps(): CurateSql {
@@ -147,6 +151,7 @@ function imfPcps(): CurateSql {
   const cur = `${CURATED_DATABASE}.${spec.curatedTable}`;
   const prevSnapshot = `(SELECT max(snapshot) FROM ${cur} WHERE snapshot < '${DT_MARKER}')`;
   const month = "try(CAST(concat(substr(period, 1, 4), '-', substr(period, 7, 2), '-01') AS date))";
+  const windowStart = `date_add('month', -${IMF_PCPS_WINDOW_MONTHS - 1}, date_trunc('month', CAST('${DT_MARKER}' AS date)))`;
   const validPeriod = "(length(period) = 8 AND substr(period, 5, 2) = '-M')";
   const dq = [
     'WITH cand AS (',
@@ -160,7 +165,7 @@ function imfPcps(): CurateSql {
     "  SELECT p.series, p.month, p.v, 'p' AS src FROM prev p",
     '  WHERE NOT EXISTS (SELECT 1 FROM cand c WHERE c.series = p.series AND c.month = p.month)',
     '), lagged AS (',
-    '  SELECT src, v, lag(v) OVER (PARTITION BY series ORDER BY month) AS pv FROM seq',
+    '  SELECT src, month, v, lag(v) OVER (PARTITION BY series ORDER BY month) AS pv FROM seq',
     ')',
     'SELECT',
     '  (SELECT count(*) FROM cand) AS n_rows,',
@@ -168,7 +173,7 @@ function imfPcps(): CurateSql {
     '  (SELECT count_if(period IS NOT NULL AND month IS NULL) FROM cand) AS n_bad_date,',
     `  (SELECT count_if(value IS NOT NULL AND (v IS NULL OR v < ${COFFEE_RANGE.min} OR v > ${COFFEE_RANGE.max})) FROM cand) AS n_out_of_range,`,
     '  (SELECT count(*) FROM (SELECT series, period FROM cand GROUP BY series, period HAVING count(DISTINCT value) > 1)) AS n_conflict,',
-    `  (SELECT count_if(src = 'c' AND pv IS NOT NULL AND pv > 0 AND abs(v - pv) / pv > ${COFFEE_MAX_JUMP}) FROM lagged) AS n_jump,`,
+    `  (SELECT count_if(src = 'c' AND month >= ${windowStart} AND pv IS NOT NULL AND pv > 0 AND abs(v - pv) / pv > ${COFFEE_MAX_JUMP}) FROM lagged) AS n_jump,`,
     "  (SELECT count_if(injected = 'true') FROM cand) AS n_injected",
   ].join('\n');
   const unload = [
