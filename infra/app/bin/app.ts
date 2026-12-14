@@ -18,6 +18,7 @@ import { ShipmentStack } from '../lib/stacks/shipment-stack';
 import { SimulatorStack } from '../lib/stacks/simulator-stack';
 import { OpsStack } from '../lib/stacks/ops-stack';
 import { PipelineCheckStack } from '../lib/stacks/pipeline-check-stack';
+import { ProcurementStack } from '../lib/stacks/procurement-stack';
 
 const app = new App();
 
@@ -213,3 +214,20 @@ shipmentStack.addStackDependency(opsStack, 'DLQ alarm publishes to the ops topic
 shipmentStack.addStackDependency(lakeStack, 'lake bucket with EventBridge notifications and the brewline_raw database (SSM)');
 shipmentStack.addStackDependency(eventsStack, 'EdiParseFailed rule on the brewline-<env> bus (SSM bus ARN, P2d)');
 Tags.of(shipmentStack).add('module', 'shipment', { priority: 200 });
+
+// 採購分析（P2e，ADR-032 D3／D8）：擷取函數、排程、curate 狀態機（SQL DQ＋UNLOAD）、procurement-dlq＋告警、Glue 表。
+// 需要 lake（bucket、workgroup、Glue DB）與 events（bus；白名單已含本 stack 的兩個角色）→ 部署清單最後。
+// Procurement analytics: ingest, schedules, curate state machine, DLQ + alarm, Glue tables. Deployed last.
+const procurementStack = new ProcurementStack(app, `brewline-${env.name}-procurement`, {
+  envName: env.name,
+  lambda: env.lambda,
+  procurement: env.procurement,
+  env: { account: env.account, region: env.region },
+  description: 'BrewLine procurement analytics (P2e, ADR-032): ingestion, curate workflow (SQL DQ + Athena UNLOAD), DLQ, Glue tables',
+  terminationProtection: env.name === 'prod',
+});
+procurementStack.addStackDependency(dataStack, 'CMK ARN (SSM)');
+procurementStack.addStackDependency(opsStack, 'DLQ alarm and data-quality rules publish to the ops topic (SSM)');
+procurementStack.addStackDependency(eventsStack, 'bus ARN/name (SSM); the bus allow-list must already include the procurement roles');
+procurementStack.addStackDependency(lakeStack, 'lake bucket with EventBridge notifications, workgroup, Glue databases (SSM)');
+Tags.of(procurementStack).add('module', 'procurement', { priority: 200 });

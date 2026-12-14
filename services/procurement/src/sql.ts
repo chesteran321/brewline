@@ -1,0 +1,94 @@
+import { CURATED_DATABASE, RAW_DATABASE, SourceId, curatedPrefix } from './model';
+import { SOURCES } from './sources';
+
+/**
+ * curate 狀態機的 SQL 範本（規格 §3.4、D3／D4／D5）。CDK 把範本寫死在狀態機定義裡；執行時只代入 `dt`（來自 S3 key，
+ * 狀態機先驗證格式）。單元測試用 `render()` 代入值後檢查。
+ * SQL templates baked into the curate state machine. Only `dt` (from the S3 key, validated first) is substituted
+ * at run time. Unit tests render them with `render()`.
+ *
+ * - DQ：對「當天的 raw」回傳一列違規數。任何一個 > 0 → 隔離觸發的那個 raw 物件、不產生新快照。
+ *   重複鍵：值相同 → 去重（不算違規，docs/12 §6）；同一個 key 不同值 → conflicting_duplicate。
+ *   `injected = 'true'`（Dev 注入）一律算違規（安全網，原因仍回報真正被抓到的檢查）。
+ * - UNLOAD：新快照＝早於 dt 的最新快照 ∪ 當天 raw，同一個 key 取 `retrieved_at` 最新的一筆 → 寫到空的 `snapshot=<dt>/`。
+ * DQ returns one row of violation counts; UNLOAD rebuilds the snapshot from the previous one plus the day's raw.
+ */
+
+/** 範本中的佔位字串（不會出現在 SQL 其他地方）/ Placeholders that appear nowhere else in the SQL. */
+export const DT_MARKER = '@@DT@@';
+export const BUCKET_MARKER = '@@BUCKET@@';
+
+/** DQ 結果欄位的順序＝狀態機判斷的優先順序 / Column order = the order the state machine checks them. */
+export const DQ_COLUMNS = [
+  ['n_rows', 'no_rows'],
+  ['n_null', 'null_values'],
+  ['n_bad_date', 'bad_date'],
+  ['n_out_of_range', 'out_of_range'],
+  ['n_conflict', 'conflicting_duplicate'],
+  ['n_jump', 'jump_exceeded'],
+  ['n_injected', 'injected'],
+] as const;
+
+export interface CurateSql {
+  readonly table: string;
+  readonly dq: string;
+  readonly unload: string;
+}
+
+const CBC_FX_RANGE = { min: 20, max: 50 } as const;
+/** 日變動上限（規格 §3.4 預設）/ Max day-over-day change. */
+const CBC_FX_MAX_JUMP = 0.05;
+
+function cbcFx(): CurateSql {
+  const spec = SOURCES['cbc-fx'];
+  const raw = `${RAW_DATABASE}.${spec.rawTable}`;
+  const cur = `${CURATED_DATABASE}.${spec.curatedTable}`;
+  const prevSnapshot = `(SELECT max(snapshot) FROM ${cur} WHERE snapshot < '${DT_MARKER}')`;
+  const dq = [
+    'WITH cand AS (',
+    `  SELECT date, ntd_usd, injected, try(CAST(date_parse(date, '%Y%m%d') AS date)) AS obs_date, try_cast(ntd_usd AS decimal(10,4)) AS v`,
+    `  FROM ${raw} WHERE dt = '${DT_MARKER}'`,
+    '), prev AS (',
+    `  SELECT obs_date, ntd_per_usd AS v FROM ${cur} WHERE snapshot = ${prevSnapshot}`,
+    '), seq AS (',
+    "  SELECT obs_date, max(v) AS v, 'c' AS src FROM cand WHERE obs_date IS NOT NULL AND v IS NOT NULL GROUP BY obs_date",
+    '  UNION ALL',
+    "  SELECT obs_date, v, 'p' AS src FROM prev WHERE obs_date NOT IN (SELECT obs_date FROM cand WHERE obs_date IS NOT NULL)",
+    '), lagged AS (',
+    '  SELECT src, v, lag(v) OVER (ORDER BY obs_date) AS pv FROM seq',
+    ')',
+    'SELECT',
+    '  (SELECT count(*) FROM cand) AS n_rows,',
+    '  (SELECT count_if(date IS NULL OR ntd_usd IS NULL) FROM cand) AS n_null,',
+    '  (SELECT count_if(date IS NOT NULL AND obs_date IS NULL) FROM cand) AS n_bad_date,',
+    `  (SELECT count_if(ntd_usd IS NOT NULL AND (v IS NULL OR v < ${CBC_FX_RANGE.min} OR v > ${CBC_FX_RANGE.max})) FROM cand) AS n_out_of_range,`,
+    '  (SELECT count(*) FROM (SELECT date FROM cand GROUP BY date HAVING count(DISTINCT ntd_usd) > 1)) AS n_conflict,',
+    `  (SELECT count_if(src = 'c' AND pv IS NOT NULL AND abs(CAST(v AS double) - CAST(pv AS double)) / CAST(pv AS double) > ${CBC_FX_MAX_JUMP}) FROM lagged) AS n_jump,`,
+    "  (SELECT count_if(injected = 'true') FROM cand) AS n_injected",
+  ].join('\n');
+  const unload = [
+    'UNLOAD (',
+    '  SELECT obs_date, ntd_per_usd, retrieved_at FROM (',
+    '    SELECT obs_date, ntd_per_usd, retrieved_at, row_number() OVER (PARTITION BY obs_date ORDER BY retrieved_at DESC) AS rn FROM (',
+    `      SELECT obs_date, ntd_per_usd, retrieved_at FROM ${cur} WHERE snapshot = ${prevSnapshot}`,
+    '      UNION ALL',
+    "      SELECT CAST(date_parse(date, '%Y%m%d') AS date), CAST(ntd_usd AS decimal(10,4)), CAST(from_iso8601_timestamp(retrieved_at) AS timestamp)",
+    `      FROM ${raw} WHERE dt = '${DT_MARKER}'`,
+    '    )',
+    '  ) WHERE rn = 1',
+    `) TO 's3://${BUCKET_MARKER}/${curatedPrefix(spec.curatedTable)}snapshot=${DT_MARKER}/' WITH (format = 'PARQUET', compression = 'SNAPPY')`,
+  ].join('\n');
+  return { table: spec.curatedTable, dq, unload };
+}
+
+const BUILDERS: Record<SourceId, () => CurateSql> = { 'cbc-fx': cbcFx };
+
+export function curateSql(source: SourceId): CurateSql {
+  return BUILDERS[source]();
+}
+
+/** 測試與手動檢查用：代入值 / Substitute values (tests and manual checks). */
+export function render(template: string, values: { dt: string; bucket: string }): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(values.dt)) throw new Error('invalid dt');
+  return template.replaceAll(DT_MARKER, values.dt).replaceAll(BUCKET_MARKER, values.bucket);
+}

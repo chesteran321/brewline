@@ -73,7 +73,7 @@ jobs:
 
       - name: cdk deploy (Dev)
         run: >
-          npx cdk deploy brewline-dev-pipeline-check brewline-dev-data brewline-dev-auth brewline-dev-ops brewline-dev-events brewline-dev-api brewline-dev-notify brewline-dev-simulator brewline-dev-edge brewline-dev-trace brewline-dev-lake brewline-dev-shipment
+          npx cdk deploy brewline-dev-pipeline-check brewline-dev-data brewline-dev-auth brewline-dev-ops brewline-dev-events brewline-dev-api brewline-dev-notify brewline-dev-simulator brewline-dev-edge brewline-dev-trace brewline-dev-lake brewline-dev-shipment brewline-dev-procurement
           -c env=dev -c commit=${{ github.sha }}
           --require-approval never
           --outputs-file outputs.json
@@ -198,6 +198,14 @@ jobs:
           { echo "### Shipment stack (Dev)"; echo '```'; cat verify-shipment.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit $rc
 
+      - name: Verify procurement stack (ingest, schedules, curate workflow, DLQ + alarm, Glue tables, negative IAM simulations)
+        run: |
+          set +e
+          scripts/verify-procurement-stack.sh dev outputs.json | tee verify-procurement.txt
+          rc=${PIPESTATUS[0]}
+          { echo "### Procurement stack (Dev)"; echo '```'; cat verify-procurement.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit $rc
+
   deploy-prod:
     name: Deploy Prod
     needs: deploy-dev
@@ -247,7 +255,7 @@ jobs:
 
       - name: cdk deploy (Prod)
         run: >
-          npx cdk deploy brewline-prod-pipeline-check brewline-prod-data brewline-prod-auth brewline-prod-ops brewline-prod-events brewline-prod-api brewline-prod-notify brewline-prod-simulator brewline-prod-edge brewline-prod-trace brewline-prod-lake brewline-prod-shipment
+          npx cdk deploy brewline-prod-pipeline-check brewline-prod-data brewline-prod-auth brewline-prod-ops brewline-prod-events brewline-prod-api brewline-prod-notify brewline-prod-simulator brewline-prod-edge brewline-prod-trace brewline-prod-lake brewline-prod-shipment brewline-prod-procurement
           -c env=prod -c commit=${{ github.sha }}
           --require-approval never
           --outputs-file outputs.json
@@ -368,4 +376,12 @@ jobs:
           scripts/verify-shipment-stack.sh prod outputs.json | tee verify-shipment.txt
           rc=${PIPESTATUS[0]}
           { echo "### Shipment stack (Prod)"; echo '```'; cat verify-shipment.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit $rc
+
+      - name: Verify procurement stack (ingest, schedules, curate workflow, DLQ + alarm, Glue tables, negative IAM simulations)
+        run: |
+          set +e
+          scripts/verify-procurement-stack.sh prod outputs.json | tee verify-procurement.txt
+          rc=${PIPESTATUS[0]}
+          { echo "### Procurement stack (Prod)"; echo '```'; cat verify-procurement.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit $rc

@@ -47,7 +47,14 @@ export class EventsStack extends Stack {
    */
   public static publisherRoleNames(envName: EnvName, allowTestPublisher: boolean): string[] {
     const prefix = TenantAccessRole.callerRolePrefix(envName);
-    return [`${prefix}replenish`, ...(allowTestPublisher ? [`${prefix}tests`] : [])];
+    return [
+      `${prefix}replenish`,
+      ...(allowTestPublisher ? [`${prefix}tests`] : []),
+      // P2e（D6）：採購資料的 DataQualityFailed／DataStale（source brewline.data）。名稱與 procurement stack 的角色一致。
+      // P2e: data-quality events from the procurement ingest function and curate state machine (same names as there).
+      `brewline-${envName}-procurement-ingest`,
+      `brewline-${envName}-procurement-curate`,
+    ];
   }
 
   constructor(scope: Construct, id: string, props: EventsStackProps) {
