@@ -73,6 +73,8 @@ export interface LambdaSettings {
     readonly voyageDetector: number;
     /** IFTSTA 解析（P2d；1 = 依序處理，限制 Dev 注入時的突發量）/ IFTSTA parser (1 = files in sequence). */
     readonly ediParser: number;
+    /** 採購資料擷取（P2e；1 = 同一時間只跑一個來源或新鮮度檢查）/ Procurement ingest (1 = one run at a time). */
+    readonly procurementIngest: number;
   };
 }
 
@@ -207,6 +209,18 @@ export interface LakeSettings {
   readonly orderEventsLogRetentionDays: 7 | 30;
 }
 
+/**
+ * 採購分析（P2e，規格 2026-12-13 D8）。
+ * Procurement analytics.
+ */
+export interface ProcurementSettings {
+  /**
+   * 接受測試用的 payload：`inject`（手動注入假回應）與 `now`（新鮮度檢查的時間）。只有 Dev。
+   * Accept the test hooks (`inject`, `now`). Dev only.
+   */
+  readonly allowTestHooks: boolean;
+}
+
 export interface BrewlineEnv {
   readonly name: EnvName;
   readonly account: string;
@@ -219,6 +233,7 @@ export interface BrewlineEnv {
   readonly simulator: SimulatorSettings;
   readonly trace: TraceSettings;
   readonly lake: LakeSettings;
+  readonly procurement: ProcurementSettings;
 }
 
 /** CloudFront 的憑證與 web ACL 只能在這裡 / CloudFront certificates and web ACLs live here only. */
@@ -250,7 +265,7 @@ export const ENVIRONMENTS: Record<EnvName, BrewlineEnv> = {
     },
     lambda: {
       logRetentionDays: 7, // COST-007
-      reservedConcurrency: { preTokenGeneration: 5, api: 5, customResource: 1, streamPublisher: 2, notifier: 1, replenish: 2, simulator: 1, traceProjector: 2, voyageDetector: 1, ediParser: 1 },
+      reservedConcurrency: { preTokenGeneration: 5, api: 5, customResource: 1, streamPublisher: 2, notifier: 1, replenish: 2, simulator: 1, traceProjector: 2, voyageDetector: 1, ediParser: 1, procurementIngest: 1 },
     },
     api: {
       throttleRateLimit: 10,
@@ -300,6 +315,7 @@ export const ENVIRONMENTS: Record<EnvName, BrewlineEnv> = {
       smokeTable: true,
       orderEventsLogRetentionDays: 7,
     },
+    procurement: { allowTestHooks: true }, // D8：Dev 手動注入 / Dev injection
   },
   prod: {
     name: 'prod',
@@ -320,7 +336,7 @@ export const ENVIRONMENTS: Record<EnvName, BrewlineEnv> = {
     },
     lambda: {
       logRetentionDays: 30, // COST-007
-      reservedConcurrency: { preTokenGeneration: 10, api: 10, customResource: 1, streamPublisher: 2, notifier: 1, replenish: 2, simulator: 1, traceProjector: 2, voyageDetector: 1, ediParser: 1 },
+      reservedConcurrency: { preTokenGeneration: 10, api: 10, customResource: 1, streamPublisher: 2, notifier: 1, replenish: 2, simulator: 1, traceProjector: 2, voyageDetector: 1, ediParser: 1, procurementIngest: 1 },
     },
     api: {
       throttleRateLimit: 50,
@@ -379,6 +395,7 @@ export const ENVIRONMENTS: Record<EnvName, BrewlineEnv> = {
       smokeTable: false,
       orderEventsLogRetentionDays: 30,
     },
+    procurement: { allowTestHooks: false }, // Prod 拒絕注入與 now / Prod rejects the test hooks
   },
 };
 

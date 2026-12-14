@@ -42,7 +42,9 @@ publisher_role=$(aws lambda get-function-configuration --function-name "$(out Pu
   --query Role --output text)
 want_allowed=$(jq -nc --arg p "$publisher_role" --arg a "$account" --arg e "$env_name" --arg t "$want_orders" '
   [$p, "arn:aws:iam::\($a):role/brewline-\($e)-orders-replenish",
-   "arn:aws:iam::\($a):role/aws-reserved/sso.amazonaws.com/*/AWSReservedSSO_Admin_*"]
+   "arn:aws:iam::\($a):role/aws-reserved/sso.amazonaws.com/*/AWSReservedSSO_Admin_*",
+   "arn:aws:iam::\($a):role/brewline-\($e)-procurement-ingest",
+   "arn:aws:iam::\($a):role/brewline-\($e)-procurement-curate"]
   + (if $t == "true" then ["arn:aws:iam::\($a):role/brewline-\($e)-orders-tests"] else [] end) | sort')
 # CDK 以 StatementId `cdk-<sid>` 建立 / CDK names the statement `cdk-<sid>`.
 check "Bus policy: Deny PutEvents statement" "$(jq -r '.Sid // "missing"' <<<"$deny")" "cdk-DenyPutEventsExceptKnownPublishers"
