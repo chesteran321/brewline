@@ -6,8 +6,11 @@
  * Flow: ingest → raw JSONL → S3 event → curate state machine (SQL DQ → UNLOAD) → curated snapshot.
  */
 
-/** 目前支援的來源（A1：央行；A2：Open-Meteo；A3 再加 IMF）/ Sources supported so far. */
-export const SOURCE_IDS = ['cbc-fx', 'open-meteo'] as const;
+/**
+ * 程式支援的來源（A1：央行；A2：Open-Meteo；A3：IMF）。每個環境實際啟用哪些由 config `procurement.sources` 決定
+ * （IMF 在 Prod 等書面確認，規格 H1）。/ Sources the code supports; each environment enables a subset via config.
+ */
+export const SOURCE_IDS = ['cbc-fx', 'open-meteo', 'imf-pcps'] as const;
 export type SourceId = (typeof SOURCE_IDS)[number];
 
 export function isSourceId(v: unknown): v is SourceId {

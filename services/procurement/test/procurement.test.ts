@@ -4,13 +4,14 @@ import { EventBridgeClient, PutEventsCommand } from '@aws-sdk/client-eventbridge
 import { ListObjectsV2Command, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { mockClient } from 'aws-sdk-client-mock';
 import { dataQualityFailed, dataStale } from '../src/events';
-import { daysBetween, freshnessSql, judge, latestSnapshot } from '../src/freshness';
+import { daysBetween, freshnessSql, judge, latestSnapshot, monthsBetween } from '../src/freshness';
 import { handler, setDepsForTesting } from '../src/handlers/ingest';
 import { DQ_REASONS, INJECTIONS, SOURCE_IDS } from '../src/model';
 import { quarantineKey, rawKey, sha256Hex, toJsonl } from '../src/raw-writer';
 import { SOURCES } from '../src/sources';
 import { CBC_FX_URL, cbcFxInjection, inWindow, parseCbcFx } from '../src/sources/cbc-fx';
 import { ORIGIN_POINTS, openMeteoInjection, openMeteoUrl, parseOpenMeteo } from '../src/sources/open-meteo';
+import { IMF_PCPS_UNIT, imfPcpsInjection, imfPcpsUrl, monthsAgo, parseImfPcps } from '../src/sources/imf-pcps';
 import lots from '../../ordering/seed/lots.json';
 import { BUCKET_MARKER, DQ_COLUMNS, DT_MARKER, curateSql, render } from '../src/sql';
 
@@ -159,6 +160,7 @@ describe('ingest handler', () => {
     process.env.EVENT_BUS_NAME = 'brewline-dev';
     process.env.WORKGROUP = 'brewline-dev-analytics';
     process.env.ALLOW_TEST_HOOKS = 'true';
+    process.env.ENABLED_SOURCES = SOURCE_IDS.join(',');
   });
   afterEach(() => setDepsForTesting(undefined));
   const deps = (f: typeof fetch) =>
@@ -252,7 +254,9 @@ describe('ingest handler', () => {
     s3m.on(ListObjectsV2Command).resolves({ CommonPrefixes: [{ Prefix: 'curated/fx_usd_twd_daily/snapshot=2026-12-13/' }] });
     athenaReturns('2026-12-11');
     deps(fetchOk(''));
-    expect(await handler({ check: 'freshness', now: '2026-12-29T03:45:00Z' })).toMatchObject({ stale: SOURCE_IDS.length });
+    // 每日資料 15 天後過期；每月資料（IMF）同月份 → 不過期 / Daily sources go stale; the monthly one does not.
+    const daily = SOURCE_IDS.filter((x) => SOURCES[x].freshness.kind === 'days').length;
+    expect(await handler({ check: 'freshness', now: '2026-12-29T03:45:00Z' })).toMatchObject({ checked: SOURCE_IDS.length, stale: daily });
     const d = JSON.parse(ebm.commandCalls(PutEventsCommand)[0]!.args[0].input.Entries![0]!.Detail!);
     expect(d).toMatchObject({ source: 'cbc-fx', table: 'fx_usd_twd_daily', last_observation: '2026-12-11', threshold: '10 days' });
     // A1 M7 修正：事件時間是實際時鐘，不是測試用的 now / Event time is the real clock, not the now hook.
@@ -264,6 +268,25 @@ describe('ingest handler', () => {
     deps(fetchOk(''));
     expect(await handler({ check: 'freshness' })).toMatchObject({ stale: SOURCE_IDS.length });
     expect(am.commandCalls(StartQueryExecutionCommand)).toHaveLength(0);
+  });
+
+  test('Prod config (IMF not enabled): ingest is rejected without any I/O; freshness skips it', async () => {
+    process.env.ENABLED_SOURCES = 'cbc-fx,open-meteo';
+    const f = fetchOk('{}');
+    deps(f);
+    await expect(handler({ source: 'imf-pcps' })).rejects.toThrow('source imf-pcps disabled in this environment');
+    expect((f as jest.Mock).mock.calls).toHaveLength(0);
+    expect(s3m.commandCalls(PutObjectCommand)).toHaveLength(0);
+    s3m.on(ListObjectsV2Command).resolves({});
+    expect(await handler({ check: 'freshness' })).toMatchObject({ checked: 2, stale: 2 });
+    const tables = ebm.commandCalls(PutEventsCommand)[0]!.args[0].input.Entries!.map((x) => JSON.parse(x.Detail!).table);
+    expect(tables).not.toContain('coffee_price_monthly');
+  });
+
+  test('ENABLED_SOURCES with an unknown source → throws (config error must not pass silently)', async () => {
+    process.env.ENABLED_SOURCES = 'cbc-fx,fred';
+    deps(fetchOk('{}'));
+    await expect(handler({ source: 'cbc-fx' })).rejects.toThrow('unknown source in ENABLED_SOURCES: fred');
   });
 
   test('freshness: Athena failure → throws (DLQ)', async () => {
@@ -344,11 +367,105 @@ describe('open-meteo adapter (A2)', () => {
     s3m.on(PutObjectCommand).resolves({});
     process.env.LAKE_BUCKET = 'lake';
     process.env.ALLOW_TEST_HOOKS = 'false';
+    process.env.ENABLED_SOURCES = 'cbc-fx,open-meteo';
     const f = jest.fn(async () => new Response(ok, { status: 200 })) as unknown as typeof fetch;
     setDepsForTesting({ s3: new S3Client({}), fetch: f, now: () => NOW });
     expect(await handler({ source: 'open-meteo' })).toMatchObject({ outcome: 'raw', source: 'open-meteo', rows: ORIGIN_POINTS.length });
     expect(String((f as jest.Mock).mock.calls[0][0])).toContain('archive-api.open-meteo.com');
     expect(s3m.commandCalls(PutObjectCommand)[0]!.args[0].input.Key).toMatch(/^raw\/open-meteo\/dt=2026-12-14\//);
     setDepsForTesting(undefined);
+  });
+});
+
+describe('imf-pcps adapter (A3)', () => {
+  /** 依 2026-12-14 CloudShell 實測的 SDMX-JSON 2.0 形狀手寫（值為虛構）/ Hand-written in the observed shape; values are made up. */
+  const sdmx = (opts: { indicators?: string[]; transformation?: string; times?: string[]; obs?: Record<string, { observations: Record<string, unknown[]> }> } = {}) => {
+    const indicators = opts.indicators ?? ['PCOFFOTM', 'PCOFFROB'];
+    const times = opts.times ?? ['2026-M10', '2026-M11'];
+    return JSON.stringify({
+      meta: {},
+      data: {
+        dataSets: [{ structure: 0, action: 'Replace', series: opts.obs ?? Object.fromEntries(indicators.map((_, i) => [`0:${i}:0:0`, { attributes: [0, null], observations: { '0': [300.5 + i], '1': [310.25 + i] } }])) }],
+        structures: [{
+          dimensions: {
+            series: [
+              { id: 'COUNTRY', values: [{ value: 'G001' }] },
+              { id: 'INDICATOR', values: indicators.map((v) => ({ value: v })) },
+              { id: 'DATA_TRANSFORMATION', values: [{ value: opts.transformation ?? 'USD' }] },
+              { id: 'FREQUENCY', values: [{ value: 'M' }] },
+            ],
+            observation: [{ id: 'TIME_PERIOD', values: times.map((t) => ({ value: t })) }],
+          },
+        }],
+      },
+    });
+  };
+
+  test('two series × months → rows keyed (series, period); number kept as JSON text; unit fixed', () => {
+    const r = parseImfPcps(sdmx(), opts);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.rows).toHaveLength(4);
+    expect(r.rows[0]).toMatchObject({ series: 'PCOFFOTM', period: '2026-M10', value: '300.5', unit: IMF_PCPS_UNIT, ingest_source: 'imf-pcps' });
+    expect(r.rows.find((x) => x.series === 'PCOFFROB' && x.period === '2026-M11')?.value).toBe('311.25');
+  });
+  test('window: months older than 24 are dropped; backfill keeps them', () => {
+    // NOW＝2026-12 → 視窗起點 2025-01（含本月共 24 個月）/ window starts 2025-01
+    const b = sdmx({ times: ['2024-M12', '2025-M01'] });
+    const r = parseImfPcps(b, opts);
+    expect(r.ok && r.rows.map((x) => x.period)).toEqual(['2025-M01', '2025-M01']);
+    const all = parseImfPcps(b, { ...opts, backfill: true });
+    expect(all.ok && all.rows).toHaveLength(4);
+  });
+  test.each([
+    ['not JSON', '<html>', 'http_payload_unparseable'],
+    ['unit changed (INDEX instead of USD)', sdmx({ transformation: 'INDEX' }), 'schema_mismatch'],
+    ['an unexpected indicator', sdmx({ indicators: ['PCOFFOTM', 'PCOCO'] }), 'schema_mismatch'],
+    ['one series missing', sdmx({ indicators: ['PCOFFOTM'] }), 'schema_mismatch'],
+    ['observation index beyond TIME_PERIOD values', sdmx({ obs: { '0:0:0:0': { observations: { '5': [1] } }, '0:1:0:0': { observations: { '0': [1] } } } }), 'schema_mismatch'],
+    ['period format changed', sdmx({ times: ['2026-11', '2026-12'] }), 'schema_mismatch'],
+    ['series key with wrong arity', sdmx({ obs: { '0:0:0': { observations: { '0': [1] } } } }), 'schema_mismatch'],
+    ['no observations in window', sdmx({ times: ['2001-M01', '2001-M02'] }), 'empty_payload'],
+  ])('negative: %s → %s', (_n, b, reason) => {
+    expect(parseImfPcps(b, opts)).toEqual({ ok: false, reason });
+  });
+  test('URL: tested SDMX 3.0 form, both series, USD, monthly, 24-month window; backfill without time filter; no key', () => {
+    const u = imfPcpsUrl(NOW, false);
+    expect(u.startsWith('https://api.imf.org/external/sdmx/3.0/data/dataflow/IMF.RES/PCPS/+/*?')).toBe(true);
+    expect(u).toContain('c%5BINDICATOR%5D=PCOFFOTM,PCOFFROB');
+    expect(u).toContain('c%5BDATA_TRANSFORMATION%5D=USD');
+    expect(u).toContain('c%5BTIME_PERIOD%5D=ge:2025-01');
+    expect(imfPcpsUrl(NOW, true)).not.toContain('TIME_PERIOD%5D');
+    expect(u).not.toMatch(/key|token|subscription/i);
+    expect(SOURCES['imf-pcps'].accept).toBe('application/vnd.sdmx.data+json;version=2.0.0');
+  });
+  test('monthsAgo / monthsBetween across year boundaries', () => {
+    expect(monthsAgo(new Date('2026-01-15T00:00:00Z'), 1)).toBe('2025-12');
+    expect(monthsAgo(NOW, 23)).toBe('2025-01');
+    expect(monthsBetween('2026-11-01', NOW)).toBe(1);
+    expect(monthsBetween('2025-12-01', new Date('2026-03-31T00:00:00Z'))).toBe(3);
+  });
+  test('freshness (months): ≥ this month − 3 is fresh; − 4 is stale', () => {
+    const s = SOURCES['imf-pcps'];
+    expect(judge(s, '2026-09-01', NOW)).toEqual({ stale: false, threshold: '3 months' });
+    expect(judge(s, '2026-08-01', NOW)).toEqual({ stale: true, threshold: '3 months' });
+    expect(freshnessSql(s, 'brewline_curated', '2026-12-14')).toContain('max(month)');
+  });
+  test('injections: malformed fails at ingest; out_of_range / duplicate parse, dated 1999, flagged', () => {
+    const io = { ...opts, injected: true };
+    expect(parseImfPcps(imfPcpsInjection('malformed'), io)).toEqual({ ok: false, reason: 'http_payload_unparseable' });
+    const oor = parseImfPcps(imfPcpsInjection('out_of_range'), io);
+    expect(oor.ok && oor.rows).toEqual([expect.objectContaining({ series: 'PCOFFOTM', period: '1999-M01', value: '5000', injected: 'true' })]);
+    const dup = parseImfPcps(imfPcpsInjection('duplicate'), io);
+    expect(dup.ok && dup.rows.map((x) => [x.period, x.value])).toEqual([['1999-M01', '120.5'], ['1999-M01', '130.5']]);
+  });
+  test('SQL: month from YYYY-Mmm, range 10–1000, jump 50% per series, dedupe by (series, month)', () => {
+    const t = curateSql('imf-pcps');
+    expect(t.dq).toContain("substr(period, 5, 2) = '-M'");
+    expect(t.dq).toContain('v < 10 OR v > 1000');
+    expect(t.dq).toContain('PARTITION BY series ORDER BY month');
+    expect(t.dq).toContain('> 0.5');
+    expect(t.unload).toContain('PARTITION BY series, month ORDER BY retrieved_at DESC');
+    expect(render(t.unload, { dt: '2026-12-14', bucket: 'lake' })).toContain("TO 's3://lake/curated/coffee_price_monthly/snapshot=2026-12-14/'");
   });
 });

@@ -16,10 +16,18 @@ export function daysBetween(fromIsoDate: string, to: Date): number {
   return Math.floor((today - from) / 86_400_000);
 }
 
+/** `YYYY-MM-DD` 所在月份到 `to` 所在月份相差幾個月（UTC）/ Whole months between two dates' months. */
+export function monthsBetween(fromIsoDate: string, to: Date): number {
+  const [y, m] = fromIsoDate.split('-').map(Number) as [number, number];
+  return to.getUTCFullYear() * 12 + to.getUTCMonth() - (y * 12 + (m - 1));
+}
+
 export function judge(spec: SourceSpec, lastObservation: string | undefined, now: Date): FreshnessVerdict {
-  const threshold = `${spec.freshness.maxAgeDays} days`;
+  const f = spec.freshness;
+  const threshold = f.kind === 'days' ? `${f.maxAgeDays} days` : `${f.maxAgeMonths} months`;
   if (!lastObservation || !/^\d{4}-\d{2}-\d{2}$/.test(lastObservation)) return { stale: true, threshold };
-  return { stale: daysBetween(lastObservation, now) > spec.freshness.maxAgeDays, threshold };
+  const age = f.kind === 'days' ? daysBetween(lastObservation, now) : monthsBetween(lastObservation, now);
+  return { stale: age > (f.kind === 'days' ? f.maxAgeDays : f.maxAgeMonths), threshold };
 }
 
 /** S3 CommonPrefixes（`curated/<table>/snapshot=YYYY-MM-DD/`）→ 最新的快照日期 / Latest snapshot date from prefixes. */

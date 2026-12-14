@@ -40,6 +40,8 @@ export const SOURCE_SCHEDULES: Record<SourceId, string> = {
   'cbc-fx': 'cron(35 17 ? * MON-FRI *)',
   // ERA5 延遲 5–6 天，時間不重要（A2）/ ERA5 lags 5–6 days; the hour does not matter.
   'open-meteo': 'cron(35 10 * * ? *)',
+  // 每月資料、每週一取一次，7 天內會取到 IMF 的更新（A3）/ Monthly data, fetched every Monday.
+  'imf-pcps': 'cron(35 10 ? * MON *)',
 };
 export const FRESHNESS_SCHEDULE = 'cron(45 11 * * ? *)';
 
@@ -84,7 +86,13 @@ export class ProcurementStack extends Stack {
     const busArn = param(`${EventsStack.parameterPrefix(envName)}/bus-arn`);
     const busName = param(`${EventsStack.parameterPrefix(envName)}/bus-name`);
     const resultsArn = `arn:aws:s3:::${resultsBucketName}`;
-    const sources = SOURCE_IDS.map((s) => SOURCES[s]);
+    // config 決定啟用哪些來源；未啟用的來源在這個環境完全沒有資源（排程、權限、規則、表）。
+    // Config decides the enabled sources; disabled ones get no resources at all here.
+    const enabled = props.procurement.sources;
+    if (enabled.length === 0 || new Set(enabled).size !== enabled.length || enabled.some((s) => !SOURCE_IDS.includes(s))) {
+      throw new Error(`procurement.sources must be a non-empty list of distinct known sources: ${enabled.join(',')}`);
+    }
+    const sources = enabled.map((s) => SOURCES[s]);
 
     // --- 1) DLQ（ADR-032 D8：每模組一個）---
     const dlq = new sqs.Queue(this, 'Dlq', {
@@ -113,6 +121,7 @@ export class ProcurementStack extends Stack {
         WORKGROUP: workgroupName,
         // Dev 才接受 inject 與 now（D8、M7）/ Dev-only test hooks.
         ALLOW_TEST_HOOKS: props.procurement.allowTestHooks ? 'true' : 'false',
+        ENABLED_SOURCES: enabled.join(','),
         POWERTOOLS_SERVICE_NAME: 'procurement-ingest',
       },
     });
@@ -391,6 +400,7 @@ export class ProcurementStack extends Stack {
 const RAW_COLUMNS: Record<SourceId, string[]> = {
   'cbc-fx': ['date', 'ntd_usd'],
   'open-meteo': ['lot_id', 'geonameid', 'date', 'precipitation_sum', 'temperature_2m_max', 'temperature_2m_min', 'model', 'units'],
+  'imf-pcps': ['series', 'period', 'value', 'unit'],
 };
 
 /** curated 表欄位（與 UNLOAD 的 SELECT 同名）/ Curated columns (named as in the UNLOAD SELECT). */
@@ -407,6 +417,12 @@ const CURATED_COLUMNS: Record<SourceId, glue.CfnTable.ColumnProperty[]> = {
     { name: 'precip_mm', type: 'double' },
     { name: 'tmax_c', type: 'double' },
     { name: 'tmin_c', type: 'double' },
+    { name: 'retrieved_at', type: 'timestamp' },
+  ],
+  'imf-pcps': [
+    { name: 'series', type: 'string' },
+    { name: 'month', type: 'date' },
+    { name: 'usc_per_lb', type: 'double' },
     { name: 'retrieved_at', type: 'timestamp' },
   ],
 };

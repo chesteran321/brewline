@@ -41,6 +41,23 @@ function definition(t: Template): { States: Record<string, Record<string, unknow
 describe.each(['dev', 'prod'] as const)('ProcurementStack (%s)', (envName) => {
   const { app, stack, t } = build(envName);
   const cfg = ENVIRONMENTS[envName];
+  // Dev 三個來源；Prod 在 IMF 書面確認前只有兩個（規格 H1）/ Dev has 3 sources; Prod 2 until IMF confirms.
+  const enabled = cfg.procurement.sources;
+  const curatedOf = (x: string) => ({ 'cbc-fx': 'fx_usd_twd_daily', 'open-meteo': 'origin_weather_daily', 'imf-pcps': 'coffee_price_monthly' })[x]!;
+  const rawOf = (x: string) => `procurement_${x.replace('-', '_')}`;
+
+  test('enabled sources: Dev = all three, Prod = without IMF until written confirmation; ENABLED_SOURCES matches', () => {
+    expect(enabled).toEqual(envName === 'dev' ? ['cbc-fx', 'open-meteo', 'imf-pcps'] : ['cbc-fx', 'open-meteo']);
+    t.hasResourceProperties('AWS::Lambda::Function', {
+      FunctionName: `brewline-${envName}-procurement-ingest`,
+      Environment: { Variables: Match.objectLike({ ENABLED_SOURCES: enabled.join(',') }) },
+    });
+    if (envName === 'prod') {
+      const all = JSON.stringify(t.toJSON());
+      expect(all).not.toContain('imf-pcps');
+      expect(all).not.toContain('coffee_price_monthly');
+    }
+  });
 
   test('ingest: standard function with a fixed role name, concurrency 1, async retries 2 → procurement-dlq; test hooks only in Dev', () => {
     t.hasResourceProperties('AWS::Lambda::Function', {
@@ -104,7 +121,7 @@ describe.each(['dev', 'prod'] as const)('ProcurementStack (%s)', (envName) => {
     const write = statements(t, 'CurateRole').filter((s) => ([] as string[]).concat(s.Action).includes('s3:PutObject'));
     const targets = JSON.stringify(write.map((s) => s.Resource));
     expect(targets).toContain('/curated/fx_usd_twd_daily/*');
-    expect(targets).toContain('/curated/origin_weather_daily/*');
+    for (const x of enabled) expect(targets).toContain(`/curated/${curatedOf(x)}/*`);
     expect(targets).toContain('/quarantine/cbc-fx/*');
     expect(targets).toContain('/athena/*');
     expect(targets).not.toContain('/raw/');
@@ -130,7 +147,12 @@ describe.each(['dev', 'prod'] as const)('ProcurementStack (%s)', (envName) => {
     const weather = JSON.stringify(d.States['Config_open-meteo']);
     expect(weather).toContain('curated/origin_weather_daily/snapshot={}/');
     expect(weather).toMatch(/, \$\.dt, \$\.dt, \$\.dt\)/);
-    expect((d.States.SelectSource as { Choices: unknown[] }).Choices).toHaveLength(2);
+    expect((d.States.SelectSource as { Choices: Array<{ Next: string }> }).Choices.map((c) => c.Next)).toEqual(enabled.map((x) => `Config_${x}`));
+    if (enabled.includes('imf-pcps')) {
+      const imf = JSON.stringify(d.States['Config_imf-pcps']);
+      expect(imf).toContain('curated/coffee_price_monthly/snapshot={}/');
+      expect(imf).toMatch(/, \$\.dt, \$\.dt, \$\.dt\)/);
+    }
   });
 
   test('definition: DQ order matches the service, failures move only the triggering object and publish DataQualityFailed', () => {
@@ -158,12 +180,12 @@ describe.each(['dev', 'prod'] as const)('ProcurementStack (%s)', (envName) => {
     expect(CurateWorkflow.intrinsicLiteral("TO 's3://@@B@@/x'", '@@DT@@', '@@B@@', '${Token[1]}')).toBe("TO \\'s3://${Token[1]}/x\\'");
   });
 
-  test('raw rule on the DEFAULT bus: Object Created in the lake under raw/cbc-fx/dt= only → state machine with {key}; retries 3, DLQ', () => {
+  test('raw rule on the DEFAULT bus: Object Created in the lake under the enabled raw/<source>/dt= only → state machine with {key}; retries 3, DLQ', () => {
     const r = ruleNamed(t, `brewline-${envName}-procurement-raw`);
     expect(r.EventBusName).toBeUndefined();
     expect(r.EventPattern.source).toEqual(['aws.s3']);
     expect(r.EventPattern['detail-type']).toEqual(['Object Created']);
-    expect(r.EventPattern.detail.object.key).toEqual([{ prefix: 'raw/cbc-fx/dt=' }, { prefix: 'raw/open-meteo/dt=' }]);
+    expect(r.EventPattern.detail.object.key).toEqual(enabled.map((x) => ({ prefix: `raw/${x}/dt=` })));
     expect(r.Targets[0].RetryPolicy.MaximumRetryAttempts).toBe(3);
     expect(r.Targets[0].DeadLetterConfig.Arn['Fn::GetAtt'][0]).toMatch(/^Dlq/);
     expect(r.Targets[0].InputTransformer.InputTemplate).toBe('{"key":<detail-object-key>}');
@@ -171,7 +193,7 @@ describe.each(['dev', 'prod'] as const)('ProcurementStack (%s)', (envName) => {
 
   test('schedules: one per source + freshness, Asia/Taipei, OFF, retries 2 + DLQ; role trusts the schedule GROUP', () => {
     const schedules = Object.values(t.findResources('AWS::Scheduler::Schedule')).map((s) => s.Properties);
-    expect(schedules.map((s) => s.Name).sort()).toEqual([`brewline-${envName}-procurement-cbc-fx`, `brewline-${envName}-procurement-freshness`, `brewline-${envName}-procurement-open-meteo`]);
+    expect(schedules.map((s) => s.Name).sort()).toEqual([...enabled, 'freshness'].map((x) => `brewline-${envName}-procurement-${x}`).sort());
     for (const s of schedules) {
       expect(s).toMatchObject({ GroupName: `brewline-${envName}-procurement`, ScheduleExpressionTimezone: 'Asia/Taipei', FlexibleTimeWindow: { Mode: 'OFF' } });
       expect(s.Target.RetryPolicy.MaximumRetryAttempts).toBe(2);
@@ -179,6 +201,9 @@ describe.each(['dev', 'prod'] as const)('ProcurementStack (%s)', (envName) => {
     }
     expect(schedules.find((s) => s.Name.endsWith('cbc-fx'))!).toMatchObject({ ScheduleExpression: SOURCE_SCHEDULES['cbc-fx'], Target: { Input: '{"source":"cbc-fx"}' } });
     expect(schedules.find((s) => s.Name.endsWith('open-meteo'))!).toMatchObject({ ScheduleExpression: SOURCE_SCHEDULES['open-meteo'], Target: { Input: '{"source":"open-meteo"}' } });
+    if (enabled.includes('imf-pcps')) {
+      expect(schedules.find((s) => s.Name.endsWith('imf-pcps'))!).toMatchObject({ ScheduleExpression: 'cron(35 10 ? * MON *)', Target: { Input: '{"source":"imf-pcps"}' } });
+    }
     expect(schedules.find((s) => s.Name.endsWith('freshness'))!).toMatchObject({ ScheduleExpression: FRESHNESS_SCHEDULE, Target: { Input: '{"check":"freshness"}' } });
     const role = Object.values(t.findResources('AWS::IAM::Role')).find((r) => r.Properties.RoleName === `brewline-${envName}-procurement-scheduler`)!;
     expect(JSON.stringify(role.Properties.AssumeRolePolicyDocument)).toContain(`schedule-group/brewline-${envName}-procurement`);
@@ -199,7 +224,9 @@ describe.each(['dev', 'prod'] as const)('ProcurementStack (%s)', (envName) => {
 
   test('Glue tables: raw JSON (strings, malformed fails) and curated Parquet, projections, lineage properties (docs/12 §5)', () => {
     const tables = Object.values(t.findResources('AWS::Glue::Table')).map((x) => x.Properties);
-    expect(tables.map((x) => `${x.DatabaseName}.${x.TableInput.Name}`).sort()).toEqual(['brewline_curated.fx_usd_twd_daily', 'brewline_curated.origin_weather_daily', 'brewline_raw.procurement_cbc_fx', 'brewline_raw.procurement_open_meteo']);
+    expect(tables.map((x) => `${x.DatabaseName}.${x.TableInput.Name}`).sort()).toEqual(
+      enabled.flatMap((x) => [`brewline_curated.${curatedOf(x)}`, `brewline_raw.${rawOf(x)}`]).sort(),
+    );
     for (const x of tables) {
       for (const k of ['source_id', 'source_url', 'license', 'attribution_text', 'ingested_by', 'synthetic']) expect(x.TableInput.Parameters[k]).toBeTruthy();
       expect(x.TableInput.Parameters.synthetic).toBe('false');
@@ -211,6 +238,12 @@ describe.each(['dev', 'prod'] as const)('ProcurementStack (%s)', (envName) => {
     const cur = tables.find((x) => x.TableInput.Name === 'origin_weather_daily')!;
     expect(cur.TableInput.PartitionKeys).toEqual([{ Name: 'snapshot', Type: 'string' }]);
     expect(cur.TableInput.StorageDescriptor.SerdeInfo.SerializationLibrary).toContain('ParquetHiveSerDe');
+    const coffee = tables.find((x) => x.TableInput.Name === 'coffee_price_monthly');
+    if (enabled.includes('imf-pcps')) {
+      expect(coffee!.TableInput.StorageDescriptor.Columns.map((c: { Name: string; Type: string }) => `${c.Name}:${c.Type}`)).toEqual(['series:string', 'month:date', 'usc_per_lb:double', 'retrieved_at:timestamp']);
+      expect(coffee!.TableInput.Parameters.source_id).toBe('DS-02');
+      expect(coffee!.TableInput.Parameters.license).toContain('pending IMF written confirmation');
+    } else expect(coffee).toBeUndefined();
   });
 
   test('bus allow-list (events stack) includes exactly the two procurement role names', () => {
