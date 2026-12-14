@@ -1,5 +1,14 @@
 import type { AdapterResult, Injection, RawCommon, SourceId } from '../model';
 import {
+  OPEN_METEO_ATTRIBUTION,
+  OPEN_METEO_BASE,
+  OPEN_METEO_LICENSE,
+  OPEN_METEO_SOURCE_ID,
+  openMeteoInjection,
+  openMeteoUrl,
+  parseOpenMeteo,
+} from './open-meteo';
+import {
   CBC_FX_ATTRIBUTION,
   CBC_FX_LICENSE,
   CBC_FX_SOURCE_ID,
@@ -19,7 +28,10 @@ export interface SourceSpec {
   readonly id: SourceId;
   /** docs/12 的來源編號 / Source id in docs/12. */
   readonly dataSourceId: string;
-  readonly url: string;
+  /** 這次要取的網址（不含任何 key）/ URL to fetch now (never carries a key). */
+  readonly url: (now: Date, backfill: boolean) => string;
+  /** Glue 表與每列的 source_url（不含查詢參數）/ source_url for the Glue table and rows (no query string). */
+  readonly lineageUrl: string;
   readonly license: string;
   readonly attribution: string;
   /** brewline_raw 的表名 / Raw table. */
@@ -37,7 +49,8 @@ export const SOURCES: Record<SourceId, SourceSpec> = {
   'cbc-fx': {
     id: 'cbc-fx',
     dataSourceId: CBC_FX_SOURCE_ID,
-    url: CBC_FX_URL,
+    url: () => CBC_FX_URL,
+    lineageUrl: CBC_FX_URL,
     license: CBC_FX_LICENSE,
     attribution: CBC_FX_ATTRIBUTION,
     rawTable: 'procurement_cbc_fx',
@@ -47,5 +60,20 @@ export const SOURCES: Record<SourceId, SourceSpec> = {
     freshness: { kind: 'days', maxAgeDays: 10 },
     parse: parseCbcFx,
     injection: cbcFxInjection,
+  },
+  'open-meteo': {
+    id: 'open-meteo',
+    dataSourceId: OPEN_METEO_SOURCE_ID,
+    url: openMeteoUrl,
+    lineageUrl: OPEN_METEO_BASE,
+    license: OPEN_METEO_LICENSE,
+    attribution: OPEN_METEO_ATTRIBUTION,
+    rawTable: 'procurement_open_meteo',
+    curatedTable: 'origin_weather_daily',
+    observationColumn: 'obs_date',
+    // ERA5 延遲 5–6 天＋每日一次；10 天＝本身延遲的約 2 倍（規格 D7）/ ERA5 lags 5–6 days.
+    freshness: { kind: 'days', maxAgeDays: 10 },
+    parse: parseOpenMeteo,
+    injection: openMeteoInjection,
   },
 };
