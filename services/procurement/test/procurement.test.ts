@@ -10,6 +10,8 @@ import { DQ_REASONS, INJECTIONS, SOURCE_IDS } from '../src/model';
 import { quarantineKey, rawKey, sha256Hex, toJsonl } from '../src/raw-writer';
 import { SOURCES } from '../src/sources';
 import { CBC_FX_URL, cbcFxInjection, inWindow, parseCbcFx } from '../src/sources/cbc-fx';
+import { ORIGIN_POINTS, openMeteoInjection, openMeteoUrl, parseOpenMeteo } from '../src/sources/open-meteo';
+import lots from '../../ordering/seed/lots.json';
 import { BUCKET_MARKER, DQ_COLUMNS, DT_MARKER, curateSql, render } from '../src/sql';
 
 const NOW = new Date('2026-12-14T09:35:12Z');
@@ -122,8 +124,10 @@ describe('curate SQL templates', () => {
     expect(r).not.toContain(DT_MARKER);
     expect(r).not.toContain(BUCKET_MARKER);
   });
-  test('templates have no characters that would break States.Format other than quotes', () => {
-    for (const s of [sql.dq, sql.unload]) expect(s).not.toMatch(/[{}\\]/);
+  test.each(SOURCE_IDS)('%s templates have no characters that would break States.Format other than quotes', (src) => {
+    const t = curateSql(src);
+    for (const s of [t.dq, t.unload]) expect(s).not.toMatch(/[{}\\]/);
+    expect([...t.dq.matchAll(/AS (n_\w+)/g)].map((m) => m[1])).toEqual(DQ_COLUMNS.map(([c]) => c));
   });
   test('render rejects anything that is not a date', () => {
     expect(() => render(sql.dq, { dt: "2026-12-14'; DROP TABLE x; --", bucket: 'b' })).toThrow();
@@ -248,15 +252,17 @@ describe('ingest handler', () => {
     s3m.on(ListObjectsV2Command).resolves({ CommonPrefixes: [{ Prefix: 'curated/fx_usd_twd_daily/snapshot=2026-12-13/' }] });
     athenaReturns('2026-12-11');
     deps(fetchOk(''));
-    expect(await handler({ check: 'freshness', now: '2026-12-29T03:45:00Z' })).toMatchObject({ stale: 1 });
+    expect(await handler({ check: 'freshness', now: '2026-12-29T03:45:00Z' })).toMatchObject({ stale: SOURCE_IDS.length });
     const d = JSON.parse(ebm.commandCalls(PutEventsCommand)[0]!.args[0].input.Entries![0]!.Detail!);
     expect(d).toMatchObject({ source: 'cbc-fx', table: 'fx_usd_twd_daily', last_observation: '2026-12-11', threshold: '10 days' });
+    // A1 M7 修正：事件時間是實際時鐘，不是測試用的 now / Event time is the real clock, not the now hook.
+    expect(d.occurred_at).toBe(NOW.toISOString());
   });
 
   test('freshness: no snapshot yet → DataStale "none" without running Athena', async () => {
     s3m.on(ListObjectsV2Command).resolves({});
     deps(fetchOk(''));
-    expect(await handler({ check: 'freshness' })).toMatchObject({ stale: 1 });
+    expect(await handler({ check: 'freshness' })).toMatchObject({ stale: SOURCE_IDS.length });
     expect(am.commandCalls(StartQueryExecutionCommand)).toHaveLength(0);
   });
 
@@ -266,5 +272,83 @@ describe('ingest handler', () => {
     am.on(GetQueryExecutionCommand).resolves({ QueryExecution: { Status: { State: 'FAILED', StateChangeReason: 'x' } } });
     deps(fetchOk(''));
     await expect(handler({ check: 'freshness' })).rejects.toThrow('Athena query FAILED');
+  });
+});
+
+describe('open-meteo adapter (A2)', () => {
+  /** 依 2026-12-14 CloudShell 實測的回應格式手寫（8 點、最後一天全 null）/ Shape as observed on 2026-12-14. */
+  const loc = (time: string[], p: (number | null)[], tx: (number | null)[], tn: (number | null)[]) => ({
+    latitude: 6.25, longitude: 38.25, elevation: 1829, timezone: 'Africa/Addis_Ababa',
+    daily_units: { time: 'iso8601', precipitation_sum: 'mm', temperature_2m_max: '°C', temperature_2m_min: '°C' },
+    daily: { time, precipitation_sum: p, temperature_2m_max: tx, temperature_2m_min: tn },
+  });
+  const body = (first: object) => JSON.stringify([first, ...ORIGIN_POINTS.slice(1).map(() => loc(['2026-12-08'], [0.4], [24.1], [11.9]))]);
+  const ok = body(loc(['2026-12-08', '2026-12-09'], [0.1, null], [25.3, null], [12.0, null]));
+
+  test('one row per point and day; the all-null last day is skipped (not yet published); numbers kept as JSON text', () => {
+    const r = parseOpenMeteo(ok, opts);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.rows).toHaveLength(ORIGIN_POINTS.length); // 第一點只剩 12-08 / the first point keeps only 12-08
+    expect(r.rows[0]).toMatchObject({ lot_id: 'L-2026-001', geonameid: '325779', date: '2026-12-08', precipitation_sum: '0.1', temperature_2m_max: '25.3', temperature_2m_min: '12', model: 'era5', ingest_source: 'open-meteo' });
+    expect(r.rows.some((x) => x.date === '2026-12-09')).toBe(false);
+  });
+  test('a partial null is kept (the SQL DQ flags it), not skipped', () => {
+    const r = parseOpenMeteo(body(loc(['2026-12-08'], [null], [25.3], [12.0])), opts);
+    expect(r.ok && r.rows[0]?.precipitation_sum).toBeNull();
+  });
+  test.each([
+    ['not JSON', '{', 'http_payload_unparseable'],
+    ['wrong number of locations', JSON.stringify([loc([], [], [], [])]), 'schema_mismatch'],
+    ['empty list', '[]', 'empty_payload'],
+    ['unit changed to inch', body({ ...loc(['2026-12-08'], [1], [2], [1]), daily_units: { precipitation_sum: 'inch', temperature_2m_max: '°C', temperature_2m_min: '°C' } }), 'schema_mismatch'],
+    ['array lengths differ', body(loc(['2026-12-08', '2026-12-09'], [1], [2, 3], [1, 2])), 'schema_mismatch'],
+    ['error object from the API', JSON.stringify({ error: true, reason: 'Cannot initialize WeatherVariable' }), 'schema_mismatch'],
+    ['everything still null', body(loc(['2026-12-09'], [null], [null], [null])).replace(/\[0\.4\]/g, '[null]').replace(/\[24\.1\]/g, '[null]').replace(/\[11\.9\]/g, '[null]'), 'empty_payload'],
+  ])('negative: %s → %s', (_n, b, reason) => {
+    expect(parseOpenMeteo(b, opts)).toEqual({ ok: false, reason });
+  });
+  test('URL: all points in input order, window today−18…today−5, era5, timezone auto; backfill 365 days; no key', () => {
+    const u = new URL(openMeteoUrl(NOW, false));
+    expect(u.origin + u.pathname).toBe('https://archive-api.open-meteo.com/v1/archive');
+    expect(u.searchParams.get('latitude')!.split(',').map(Number)).toEqual(ORIGIN_POINTS.map((p) => p.lat));
+    expect(u.searchParams.get('start_date')).toBe('2026-11-26');
+    expect(u.searchParams.get('end_date')).toBe('2026-12-09');
+    expect(u.searchParams.get('models')).toBe('era5');
+    expect(u.searchParams.get('timezone')).toBe('auto');
+    expect(u.searchParams.get('daily')).toBe('precipitation_sum,temperature_2m_max,temperature_2m_min');
+    expect(new URL(openMeteoUrl(NOW, true)).searchParams.get('start_date')).toBe('2025-12-14');
+    expect(openMeteoUrl(NOW, false)).not.toMatch(/key|token|apikey/i);
+  });
+  test('origin seed: one point per production lot, same country and region as lots.json; no test lots', () => {
+    const prod = lots.filter((l) => !l.lot_id.startsWith('L-9999'));
+    expect(ORIGIN_POINTS.map((p) => p.lot_id)).toEqual(prod.map((l) => l.lot_id));
+    for (const p of ORIGIN_POINTS) {
+      const lot = prod.find((l) => l.lot_id === p.lot_id)!;
+      expect([p.country, p.region]).toEqual([lot.origin_country, lot.region]);
+      expect(Math.abs(p.lat)).toBeLessThanOrEqual(90);
+      expect(Math.abs(p.lon)).toBeLessThanOrEqual(180);
+    }
+    expect(new Set(ORIGIN_POINTS.map((p) => p.geonameid)).size).toBe(ORIGIN_POINTS.length);
+  });
+  test('injections: malformed fails at ingest; out_of_range / duplicate pass the format check, dated 1999, flagged', () => {
+    const io = { ...opts, injected: true };
+    expect(parseOpenMeteo(openMeteoInjection('malformed'), io)).toEqual({ ok: false, reason: 'http_payload_unparseable' });
+    for (const k of ['out_of_range', 'duplicate'] as const) {
+      const r = parseOpenMeteo(openMeteoInjection(k), io);
+      expect(r.ok && r.rows.every((x) => x.date.startsWith('1999') && x.injected === 'true')).toBe(true);
+    }
+  });
+  test('ingest handler fetches the Open-Meteo URL and writes raw/open-meteo/', async () => {
+    const s3m = mockClient(S3Client);
+    s3m.on(PutObjectCommand).resolves({});
+    process.env.LAKE_BUCKET = 'lake';
+    process.env.ALLOW_TEST_HOOKS = 'false';
+    const f = jest.fn(async () => new Response(ok, { status: 200 })) as unknown as typeof fetch;
+    setDepsForTesting({ s3: new S3Client({}), fetch: f, now: () => NOW });
+    expect(await handler({ source: 'open-meteo' })).toMatchObject({ outcome: 'raw', source: 'open-meteo', rows: ORIGIN_POINTS.length });
+    expect(String((f as jest.Mock).mock.calls[0][0])).toContain('archive-api.open-meteo.com');
+    expect(s3m.commandCalls(PutObjectCommand)[0]!.args[0].input.Key).toMatch(/^raw\/open-meteo\/dt=2026-12-14\//);
+    setDepsForTesting(undefined);
   });
 });

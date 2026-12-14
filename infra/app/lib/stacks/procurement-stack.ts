@@ -38,6 +38,8 @@ export const PROCUREMENT_SCHEDULE_TIMEZONE = 'Asia/Taipei';
 export const SOURCE_SCHEDULES: Record<SourceId, string> = {
   // 央行 16:00–17:00 公布 / CBC publishes 16:00–17:00.
   'cbc-fx': 'cron(35 17 ? * MON-FRI *)',
+  // ERA5 延遲 5–6 天，時間不重要（A2）/ ERA5 lags 5–6 days; the hour does not matter.
+  'open-meteo': 'cron(35 10 * * ? *)',
 };
 export const FRESHNESS_SCHEDULE = 'cron(45 11 * * ? *)';
 
@@ -322,7 +324,7 @@ export class ProcurementStack extends Stack {
     });
     const lineage = (s: (typeof sources)[number]) => ({
       source_id: s.dataSourceId,
-      source_url: s.url,
+      source_url: s.lineageUrl,
       license: s.license,
       attribution_text: s.attribution,
       ingested_by: `brewline-${envName}-procurement-ingest`,
@@ -388,6 +390,7 @@ export class ProcurementStack extends Stack {
 /** raw 表的來源欄位（共同欄位另加）/ Source-specific raw columns (common columns are appended). */
 const RAW_COLUMNS: Record<SourceId, string[]> = {
   'cbc-fx': ['date', 'ntd_usd'],
+  'open-meteo': ['lot_id', 'geonameid', 'date', 'precipitation_sum', 'temperature_2m_max', 'temperature_2m_min', 'model', 'units'],
 };
 
 /** curated 表欄位（與 UNLOAD 的 SELECT 同名）/ Curated columns (named as in the UNLOAD SELECT). */
@@ -395,6 +398,15 @@ const CURATED_COLUMNS: Record<SourceId, glue.CfnTable.ColumnProperty[]> = {
   'cbc-fx': [
     { name: 'obs_date', type: 'date' },
     { name: 'ntd_per_usd', type: 'decimal(10,4)' },
+    { name: 'retrieved_at', type: 'timestamp' },
+  ],
+  'open-meteo': [
+    { name: 'lot_id', type: 'string' },
+    { name: 'geonameid', type: 'int' },
+    { name: 'obs_date', type: 'date' },
+    { name: 'precip_mm', type: 'double' },
+    { name: 'tmax_c', type: 'double' },
+    { name: 'tmin_c', type: 'double' },
     { name: 'retrieved_at', type: 'timestamp' },
   ],
 };

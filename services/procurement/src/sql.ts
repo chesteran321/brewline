@@ -81,7 +81,57 @@ function cbcFx(): CurateSql {
   return { table: spec.curatedTable, dq, unload };
 }
 
-const BUILDERS: Record<SourceId, () => CurateSql> = { 'cbc-fx': cbcFx };
+/** 天氣的合理範圍（規格 §3.4 預設）/ Plausible weather ranges. */
+const WEATHER_RANGE = { precipMax: 500, tempMin: -30, tempMax: 50 } as const;
+
+/**
+ * Open-Meteo（ERA5）：鍵＝(lot_id, date)。沒有「跳動」檢查（天氣本來就會劇烈變化）→ n_jump 固定 0。
+ * Open-Meteo: key = (lot_id, date). No jump check for weather, so n_jump is always 0.
+ */
+function openMeteo(): CurateSql {
+  const spec = SOURCES['open-meteo'];
+  const raw = `${RAW_DATABASE}.${spec.rawTable}`;
+  const cur = `${CURATED_DATABASE}.${spec.curatedTable}`;
+  const prevSnapshot = `(SELECT max(snapshot) FROM ${cur} WHERE snapshot < '${DT_MARKER}')`;
+  const r = WEATHER_RANGE;
+  const dq = [
+    'WITH cand AS (',
+    '  SELECT lot_id, date, injected, precipitation_sum AS ps, temperature_2m_max AS txs, temperature_2m_min AS tns,',
+    '    try(from_iso8601_date(date)) AS obs_date, try_cast(precipitation_sum AS double) AS p,',
+    '    try_cast(temperature_2m_max AS double) AS tx, try_cast(temperature_2m_min AS double) AS tn',
+    `  FROM ${raw} WHERE dt = '${DT_MARKER}'`,
+    ')',
+    'SELECT',
+    '  (SELECT count(*) FROM cand) AS n_rows,',
+    '  (SELECT count_if(lot_id IS NULL OR date IS NULL OR ps IS NULL OR txs IS NULL OR tns IS NULL) FROM cand) AS n_null,',
+    '  (SELECT count_if(date IS NOT NULL AND obs_date IS NULL) FROM cand) AS n_bad_date,',
+    '  (SELECT count_if(',
+    `    (ps IS NOT NULL AND (p IS NULL OR p < 0 OR p > ${r.precipMax}))`,
+    `    OR (txs IS NOT NULL AND (tx IS NULL OR tx < ${r.tempMin} OR tx > ${r.tempMax}))`,
+    `    OR (tns IS NOT NULL AND (tn IS NULL OR tn < ${r.tempMin} OR tn > ${r.tempMax}))`,
+    '    OR (tx IS NOT NULL AND tn IS NOT NULL AND tx < tn)) FROM cand) AS n_out_of_range,',
+    "  (SELECT count(*) FROM (SELECT lot_id, date FROM cand GROUP BY lot_id, date HAVING count(DISTINCT concat(coalesce(ps, '~'), '|', coalesce(txs, '~'), '|', coalesce(tns, '~'))) > 1)) AS n_conflict,",
+    '  0 AS n_jump,',
+    "  (SELECT count_if(injected = 'true') FROM cand) AS n_injected",
+  ].join('\n');
+  const unload = [
+    'UNLOAD (',
+    '  SELECT lot_id, geonameid, obs_date, precip_mm, tmax_c, tmin_c, retrieved_at FROM (',
+    '    SELECT lot_id, geonameid, obs_date, precip_mm, tmax_c, tmin_c, retrieved_at,',
+    '      row_number() OVER (PARTITION BY lot_id, obs_date ORDER BY retrieved_at DESC) AS rn FROM (',
+    `      SELECT lot_id, geonameid, obs_date, precip_mm, tmax_c, tmin_c, retrieved_at FROM ${cur} WHERE snapshot = ${prevSnapshot}`,
+    '      UNION ALL',
+    '      SELECT lot_id, CAST(geonameid AS integer), from_iso8601_date(date), CAST(precipitation_sum AS double),',
+    '        CAST(temperature_2m_max AS double), CAST(temperature_2m_min AS double), CAST(from_iso8601_timestamp(retrieved_at) AS timestamp)',
+    `      FROM ${raw} WHERE dt = '${DT_MARKER}'`,
+    '    )',
+    '  ) WHERE rn = 1',
+    `) TO 's3://${BUCKET_MARKER}/${curatedPrefix(spec.curatedTable)}snapshot=${DT_MARKER}/' WITH (format = 'PARQUET', compression = 'SNAPPY')`,
+  ].join('\n');
+  return { table: spec.curatedTable, dq, unload };
+}
+
+const BUILDERS: Record<SourceId, () => CurateSql> = { 'cbc-fx': cbcFx, 'open-meteo': openMeteo };
 
 export function curateSql(source: SourceId): CurateSql {
   return BUILDERS[source]();

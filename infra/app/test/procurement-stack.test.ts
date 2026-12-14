@@ -63,6 +63,8 @@ describe.each(['dev', 'prod'] as const)('ProcurementStack (%s)', (envName) => {
     const r = res(t, 'IngestRole');
     expect(r).toContain('/raw/cbc-fx/*');
     expect(r).toContain('/quarantine/cbc-fx/*');
+    expect(r).toContain('/raw/open-meteo/*');
+    expect(r).toContain('/quarantine/open-meteo/*');
     expect(r).toContain(':workgroup/');
     const put = statements(t, 'IngestRole').find((s) => s.Sid === 'PublishDataEvents')!;
     expect(put.Condition).toEqual({ StringEquals: { 'events:source': 'brewline.data' } });
@@ -102,6 +104,7 @@ describe.each(['dev', 'prod'] as const)('ProcurementStack (%s)', (envName) => {
     const write = statements(t, 'CurateRole').filter((s) => ([] as string[]).concat(s.Action).includes('s3:PutObject'));
     const targets = JSON.stringify(write.map((s) => s.Resource));
     expect(targets).toContain('/curated/fx_usd_twd_daily/*');
+    expect(targets).toContain('/curated/origin_weather_daily/*');
     expect(targets).toContain('/quarantine/cbc-fx/*');
     expect(targets).toContain('/athena/*');
     expect(targets).not.toContain('/raw/');
@@ -124,6 +127,10 @@ describe.each(['dev', 'prod'] as const)('ProcurementStack (%s)', (envName) => {
     expect(cfgState).toContain("States.Format('UNLOAD (");
     expect(cfgState).toMatch(/, \$\.dt, \$\.dt, \$\.dt\)/);
     expect(cfgState).toContain('snapshot={}/');
+    const weather = JSON.stringify(d.States['Config_open-meteo']);
+    expect(weather).toContain('curated/origin_weather_daily/snapshot={}/');
+    expect(weather).toMatch(/, \$\.dt, \$\.dt, \$\.dt\)/);
+    expect((d.States.SelectSource as { Choices: unknown[] }).Choices).toHaveLength(2);
   });
 
   test('definition: DQ order matches the service, failures move only the triggering object and publish DataQualityFailed', () => {
@@ -156,7 +163,7 @@ describe.each(['dev', 'prod'] as const)('ProcurementStack (%s)', (envName) => {
     expect(r.EventBusName).toBeUndefined();
     expect(r.EventPattern.source).toEqual(['aws.s3']);
     expect(r.EventPattern['detail-type']).toEqual(['Object Created']);
-    expect(r.EventPattern.detail.object.key).toEqual([{ prefix: 'raw/cbc-fx/dt=' }]);
+    expect(r.EventPattern.detail.object.key).toEqual([{ prefix: 'raw/cbc-fx/dt=' }, { prefix: 'raw/open-meteo/dt=' }]);
     expect(r.Targets[0].RetryPolicy.MaximumRetryAttempts).toBe(3);
     expect(r.Targets[0].DeadLetterConfig.Arn['Fn::GetAtt'][0]).toMatch(/^Dlq/);
     expect(r.Targets[0].InputTransformer.InputTemplate).toBe('{"key":<detail-object-key>}');
@@ -164,13 +171,14 @@ describe.each(['dev', 'prod'] as const)('ProcurementStack (%s)', (envName) => {
 
   test('schedules: one per source + freshness, Asia/Taipei, OFF, retries 2 + DLQ; role trusts the schedule GROUP', () => {
     const schedules = Object.values(t.findResources('AWS::Scheduler::Schedule')).map((s) => s.Properties);
-    expect(schedules.map((s) => s.Name).sort()).toEqual([`brewline-${envName}-procurement-cbc-fx`, `brewline-${envName}-procurement-freshness`]);
+    expect(schedules.map((s) => s.Name).sort()).toEqual([`brewline-${envName}-procurement-cbc-fx`, `brewline-${envName}-procurement-freshness`, `brewline-${envName}-procurement-open-meteo`]);
     for (const s of schedules) {
       expect(s).toMatchObject({ GroupName: `brewline-${envName}-procurement`, ScheduleExpressionTimezone: 'Asia/Taipei', FlexibleTimeWindow: { Mode: 'OFF' } });
       expect(s.Target.RetryPolicy.MaximumRetryAttempts).toBe(2);
       expect(s.Target.DeadLetterConfig).toBeDefined();
     }
     expect(schedules.find((s) => s.Name.endsWith('cbc-fx'))!).toMatchObject({ ScheduleExpression: SOURCE_SCHEDULES['cbc-fx'], Target: { Input: '{"source":"cbc-fx"}' } });
+    expect(schedules.find((s) => s.Name.endsWith('open-meteo'))!).toMatchObject({ ScheduleExpression: SOURCE_SCHEDULES['open-meteo'], Target: { Input: '{"source":"open-meteo"}' } });
     expect(schedules.find((s) => s.Name.endsWith('freshness'))!).toMatchObject({ ScheduleExpression: FRESHNESS_SCHEDULE, Target: { Input: '{"check":"freshness"}' } });
     const role = Object.values(t.findResources('AWS::IAM::Role')).find((r) => r.Properties.RoleName === `brewline-${envName}-procurement-scheduler`)!;
     expect(JSON.stringify(role.Properties.AssumeRolePolicyDocument)).toContain(`schedule-group/brewline-${envName}-procurement`);
@@ -191,16 +199,16 @@ describe.each(['dev', 'prod'] as const)('ProcurementStack (%s)', (envName) => {
 
   test('Glue tables: raw JSON (strings, malformed fails) and curated Parquet, projections, lineage properties (docs/12 §5)', () => {
     const tables = Object.values(t.findResources('AWS::Glue::Table')).map((x) => x.Properties);
-    expect(tables.map((x) => `${x.DatabaseName}.${x.TableInput.Name}`).sort()).toEqual(['brewline_curated.fx_usd_twd_daily', 'brewline_raw.procurement_cbc_fx']);
+    expect(tables.map((x) => `${x.DatabaseName}.${x.TableInput.Name}`).sort()).toEqual(['brewline_curated.fx_usd_twd_daily', 'brewline_curated.origin_weather_daily', 'brewline_raw.procurement_cbc_fx', 'brewline_raw.procurement_open_meteo']);
     for (const x of tables) {
       for (const k of ['source_id', 'source_url', 'license', 'attribution_text', 'ingested_by', 'synthetic']) expect(x.TableInput.Parameters[k]).toBeTruthy();
       expect(x.TableInput.Parameters.synthetic).toBe('false');
       expect(x.TableInput.Parameters['projection.enabled']).toBe('true');
     }
-    const raw = tables.find((x) => x.DatabaseName === 'brewline_raw')!;
+    const raw = tables.find((x) => x.TableInput.Name === 'procurement_open_meteo')!;
     expect(raw.TableInput.StorageDescriptor.SerdeInfo.Parameters['ignore.malformed.json']).toBe('false');
     expect(raw.TableInput.StorageDescriptor.Columns.every((c: { Type: string }) => c.Type === 'string')).toBe(true);
-    const cur = tables.find((x) => x.DatabaseName === 'brewline_curated')!;
+    const cur = tables.find((x) => x.TableInput.Name === 'origin_weather_daily')!;
     expect(cur.TableInput.PartitionKeys).toEqual([{ Name: 'snapshot', Type: 'string' }]);
     expect(cur.TableInput.StorageDescriptor.SerdeInfo.SerializationLibrary).toContain('ParquetHiveSerDe');
   });

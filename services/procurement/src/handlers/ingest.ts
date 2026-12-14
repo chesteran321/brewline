@@ -85,7 +85,7 @@ async function publish(entries: PutEventsRequestEntry[]): Promise<void> {
   if ((out.FailedEntryCount ?? 0) > 0) throw new Error(`PutEvents failed for ${out.FailedEntryCount} entries`);
 }
 
-async function ingest(e: Extract<IngestEvent, { source: SourceId }>, now: Date): Promise<IngestSummary> {
+async function ingest(e: Extract<IngestEvent, { source: SourceId }>, now: Date, eventTime: Date): Promise<IngestSummary> {
   const spec = SOURCES[e.source];
   const bucket = env('LAKE_BUCKET');
   const injected = e.inject !== undefined;
@@ -95,7 +95,7 @@ async function ingest(e: Extract<IngestEvent, { source: SourceId }>, now: Date):
     if (!testHooksAllowed()) throw new Error('injection disabled in this environment');
     body = spec.injection(e.inject);
   } else {
-    const res = await fetcher(spec.url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS), headers: { accept: 'application/json' } });
+    const res = await fetcher(spec.url(now, e.backfill === true), { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS), headers: { accept: 'application/json' } });
     // 非 2xx 是來源或網路問題（非預期）→ 丟錯重試 / Non-2xx is unexpected → throw and retry.
     if (!res.ok) throw new Error(`${e.source}: HTTP ${res.status}`);
     body = await res.text();
@@ -105,7 +105,7 @@ async function ingest(e: Extract<IngestEvent, { source: SourceId }>, now: Date):
   if (!parsed.ok) {
     const key = quarantineKey(e.source, now, sha);
     await s3c().send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: body, ContentType: 'application/json', Metadata: meta(spec.dataSourceId, sha) }));
-    await publish([dataQualityFailed(env('EVENT_BUS_NAME'), { source: e.source, stage: 'ingest', reason: parsed.reason, dt: utcDate(now), injected }, now)]);
+    await publish([dataQualityFailed(env('EVENT_BUS_NAME'), { source: e.source, stage: 'ingest', reason: parsed.reason, dt: utcDate(now), injected }, eventTime)]);
     return { outcome: 'quarantined', source: e.source, reason: parsed.reason, response: sha.slice(0, 12), injected };
   }
   const key = rawKey(e.source, now, sha);
@@ -148,7 +148,7 @@ async function listSnapshots(bucket: string, table: string): Promise<string[]> {
   return prefixes;
 }
 
-async function freshness(now: Date): Promise<IngestSummary> {
+async function freshness(now: Date, eventTime: Date): Promise<IngestSummary> {
   const bucket = env('LAKE_BUCKET');
   const entries: PutEventsRequestEntry[] = [];
   for (const source of SOURCE_IDS) {
@@ -158,7 +158,7 @@ async function freshness(now: Date): Promise<IngestSummary> {
     const v = judge(spec, last, now);
     logger.info('freshness', { source, snapshot: snapshot ?? 'none', last_observation: last ?? 'none', stale: v.stale });
     if (v.stale) {
-      entries.push(dataStale(env('EVENT_BUS_NAME'), { source, table: spec.curatedTable, last_observation: last ?? 'none', threshold: v.threshold }, now));
+      entries.push(dataStale(env('EVENT_BUS_NAME'), { source, table: spec.curatedTable, last_observation: last ?? 'none', threshold: v.threshold }, eventTime));
     }
   }
   await publish(entries);
@@ -172,8 +172,11 @@ export async function handler(event: unknown): Promise<IngestSummary> {
   const e = parsed.data;
   // `now` 只在 Dev 接受（M7 測試新鮮度）/ `now` is a Dev-only test hook.
   if (e.now !== undefined && !testHooksAllowed()) throw new Error('now override disabled in this environment');
-  const now = e.now ? new Date(e.now) : clock();
-  const summary = 'check' in e ? await freshness(now) : await ingest(e, now);
+  // `now` 只用於判斷（視窗、過期）；事件時間一律是實際時鐘（A1 M7 發現：信件曾顯示未來時間）。
+  // `now` only drives the logic; event timestamps always use the real clock (found in A1 M7).
+  const eventTime = clock();
+  const now = e.now ? new Date(e.now) : eventTime;
+  const summary = 'check' in e ? await freshness(now, eventTime) : await ingest(e, now, eventTime);
   logger.info('procurement ingest', { ...summary, ms: Date.now() - started });
   return summary;
 }

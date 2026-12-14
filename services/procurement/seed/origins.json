@@ -1,0 +1,13 @@
+{
+  "attribution": "Location data based on GeoNames (CC BY 4.0), looked up with the Open-Meteo Geocoding API on 2026-12-13. One representative populated place per green-coffee lot; ERA5 returns the 0.25° grid cell that contains it. Do not change a point once ingestion has started (the same day's values would change).",
+  "points": [
+    { "lot_id": "L-2026-001", "country": "ET", "region": "Yirgacheffe", "geonameid": 325779, "name": "Yirga Ch'efē", "lat": 6.16667, "lon": 38.2, "elevation_m": 1831, "note": "Searching 'Yirgacheffe' returns nothing; 'Yirga' does." },
+    { "lot_id": "L-2026-002", "country": "ET", "region": "Guji", "geonameid": 328716, "name": "Shakiso", "lat": 5.76494, "lon": 38.91006, "elevation_m": 1741, "note": "'Guji' matches same-name villages in northern Oromia; Shakiso is in Guji Zone." },
+    { "lot_id": "L-2026-003", "country": "KE", "region": "Nyeri", "geonameid": 182701, "name": "Nyeri", "lat": -0.42013, "lon": 36.94759, "elevation_m": 1812, "note": "" },
+    { "lot_id": "L-2026-004", "country": "CO", "region": "Huila", "geonameid": 3672110, "name": "Pitalito", "lat": 1.85371, "lon": -76.05071, "elevation_m": 1265, "note": "'Huila' matches a village in Cauca; Pitalito is in Huila Department." },
+    { "lot_id": "L-2026-005", "country": "GT", "region": "Antigua", "geonameid": 3599699, "name": "Antigua Guatemala", "lat": 14.55636, "lon": -90.7332, "elevation_m": 1583, "note": "" },
+    { "lot_id": "L-2026-006", "country": "PA", "region": "Boquete", "geonameid": 3713860, "name": "Boquete", "lat": 8.78024, "lon": -82.44136, "elevation_m": 1131, "note": "The one in Chiriquí." },
+    { "lot_id": "L-2026-007", "country": "ID", "region": "Aceh", "geonameid": 1213593, "name": "Takengon", "lat": 4.6212, "lon": 96.8467, "elevation_m": 1256, "note": "Central Aceh Regency (Gayo highlands)." },
+    { "lot_id": "L-2026-008", "country": "TW", "region": "Alishan", "geonameid": 1679029, "name": "Alishan", "lat": 23.51528, "lon": 120.81028, "elevation_m": 2221, "note": "Domestic lot; no sea leg." }
+  ]
+}

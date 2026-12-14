@@ -6,8 +6,8 @@
  * Flow: ingest → raw JSONL → S3 event → curate state machine (SQL DQ → UNLOAD) → curated snapshot.
  */
 
-/** 目前支援的來源（A1：央行；A2、A3 再加）/ Sources supported so far (A1: CBC; A2/A3 add more). */
-export const SOURCE_IDS = ['cbc-fx'] as const;
+/** 目前支援的來源（A1：央行；A2：Open-Meteo；A3 再加 IMF）/ Sources supported so far. */
+export const SOURCE_IDS = ['cbc-fx', 'open-meteo'] as const;
 export type SourceId = (typeof SOURCE_IDS)[number];
 
 export function isSourceId(v: unknown): v is SourceId {
