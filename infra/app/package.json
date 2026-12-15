@@ -10,10 +10,10 @@
     "diff:dev": "cdk diff -c env=dev --no-change-set"
   },
   "devDependencies": {
-    "@swc/core": "^1.15.0",
+    "@swc/core": "^1.16.30",
     "@swc/jest": "^0.2.39",
     "@types/jest": "^30",
-    "@types/node": "^24.19.4",
+    "@types/node": "^24.19.5",
     "aws-cdk": "2.1150.0",
     "esbuild": "0.28.2",
     "jest": "^30",
