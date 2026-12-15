@@ -1395,6 +1395,7 @@ P2e 是採購分析的**資料管線**：三個公開來源依排程擷取 → `
 | ✅ 2026-11-21 | P2b-1 訂艙 API＋模擬航程產生器（dry-run）、P2b-2 shipment stack＋航程偵測＋位置排程部署 Dev、Prod；驗證腳本修正 #85（§10.22，PR #83、#84、#85） |
 | ✅ 2026-11-25 | P2b Dev 運行觀察：第一筆訂艙、位置檔、`DEPA`、`ARRI` 與 V2–V8 全部通過（§10.22） |
 | ✅ 2026-12-07 | Dependabot 佇列清空（一次合併、部署一個；執行期依賴部署後等下一個整點的模擬器自然執行，Dev、Prod 健康檢查通過才合併下一個）：#97、#98（`@types/node`，範本不變 → 連續合併，Reject 前一個 run 的 Prod、只核准最新的）、#107（services minimatch 11.0.10，dev）、#95（Powertools 2.37.0：35 個函數只有 `Code` 變；11:05 那一輪 Dev／Prod 違規 0）、#87（aws-sdk 3.1173.0：同上；12:05 那一輪違規 0）、#96（aws-cdk-lib 2.278.0、cdk-nag 3.1.0：範本不變、沒有新的 cdk-nag 違規）；#102、#106 由 Dependabot 關閉；全部 Dev、Prod 0 ❌ |
+| ✅ 2026-12-15 | Dependabot 佇列清空（同 12-07 的方式，一次合併、部署一個）：#116（aws-cdk CLI 2.1150.0）、#117（infra `@swc/core` 1.16.30、`@types/node` 24.19.5）、#119（services `@swc/core`、`@types/aws-lambda` 8.10.165、`@types/node`）——建置期依賴，範本與 38 個 asset 目錄不變；#118（aws-sdk 群組 12 個套件 3.1184.0 → 3.1189.0，執行期）：37 個函數只有 `Code` 變（64 位十六進位雜湊正規化後範本差異 0）、services 測試 722 通過；Dev 部署後 17:05 模擬器一輪、Prod 部署後 18:05／19:05 兩輪違規 0，告警 13／13 OK 且部署後無狀態變化、ERROR 日誌 0、DLQ 0、手動 freshness Dev `checked 3`／Prod `checked 2`、`stale 0`；全部 Dev 921、Prod 891 ✅ 0 ❌ |
 | ✅ 2026-12-06 | P2b Prod 觀察：第一筆訂艙（11-29 08:05）、第一個 `DEPA`（12-06 12:20 偵測、`atd` 10:30）皆＝預測值（§10.22） |
 | 2026-12-25 前後 | P2b Prod 第一個 `ARRI`（SIMV-11、L-2026-007 IDBLW→TWKEL，約 06:20；Prod Admin，只讀；§10.22） |
 | 待決 | 轉運／經停（ADR-032 補充 E8，P2b 只做直航）；庫存與到港連動（E2，目前補貨不看到港） |
@@ -1457,7 +1458,7 @@ P2e 是採購分析的**資料管線**：三個公開來源依排程擷取 → `
 - API 回傳的時間（Security Hub `UpdatedAt`、Cost Explorer 日期、日誌時間戳）是 **UTC**；和台北時間比較前先 +8 小時。
 - Lambda 非同步呼叫失敗送到 DLQ 的訊息：`requestContext.functionArn`（哪個函數）、`condition`（`RetriesExhausted`）、`responsePayload.errorMessage`；共用 DLQ 清空前用「總數對得上＋抽樣這些欄位」確認來源，抽樣加 `--visibility-timeout 0`。
 - Cost Explorer：同一服務要依 `USAGE_TYPE` 拆開（免費用量也算在 UsageQuantity）；試用期內金額是 0，要看用量推估；最近 1–2 天資料會延遲。
-- Dependabot PR 落後 `main` 時：用 REST `gh api -X PUT repos/<owner>/<repo>/pulls/<n>/update-branch -f expected_head_sha=<head>`（把 `main` 合進分支並重跑 checks；squash merge 不受合併 commit 影響）。用 API 留言 `@dependabot rebase` 可能被改寫而不生效（2026-12-06）。
+- Dependabot PR 落後 `main` 時：用 REST `gh api -X PUT repos/<owner>/<repo>/pulls/<n>/update-branch -f expected_head_sha=<head>`（把 `main` 合進分支並重跑 checks；squash merge 不受合併 commit 影響）。用 API 留言 `@dependabot rebase` 可能被改寫而不生效（2026-12-06）。 呼叫前先用 `gh api repos/<owner>/<repo>/compare/main...<head>` 看 `behind_by`：Dependabot 自己已經 rebase 時 `behind_by` 為 0，`update-branch` 會回 422「no new commits」（2026-12-15，#117）。
 - 執行期依賴（Powertools、aws-sdk）部署後的健康檢查：等下一個整點（模擬器 `:05`）→ ① `describe-alarms --alarm-name-prefix brewline-<env>-` 全部 `OK`；② `filter-log-events --filter-pattern '{ $.level = "ERROR" }'` 筆數 0；③ `{ $.message = "simulated hour" }` 的摘要違規 0。Powertools 的 JSON 日誌**不要用全文搜尋**：`?violation` 會比對到正常的 `"violation":0`；JSON 日誌格式下平台紀錄是 `platform.report`，沒有純文字 `REPORT`（2026-12-07）。
 - 被 Reject 的 Prod 部署在 Actions 清單顯示為 failure（0 個步驟執行），`GET …/actions/runs/<id>/approvals` 會顯示 `rejected`。
 - 主控台中文翻譯對照：Trail＝線索、Sample findings＝問題清單範本、Configuration＝組態、Central configuration＝中央組態。
