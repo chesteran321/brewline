@@ -13,6 +13,7 @@ import { Construct } from 'constructs';
 import { CURATED_DATABASE, DATA_EVENT_SOURCE, RAW_DATABASE, SOURCE_IDS, SourceId } from '../../../../services/procurement/src/model';
 import { SOURCES } from '../../../../services/procurement/src/sources';
 import { BUCKET_MARKER, DQ_COLUMNS, DT_MARKER, curateSql } from '../../../../services/procurement/src/sql';
+import { SERVING_KEY } from '../../../../services/procurement/src/dashboard/model';
 import { EnvName, LambdaSettings, ProcurementSettings } from '../config';
 import { BrewlineFunction } from '../constructs/brewline-function';
 import { CurateWorkflow } from '../constructs/curate-workflow';
@@ -44,6 +45,12 @@ export const SOURCE_SCHEDULES: Record<SourceId, string> = {
   'imf-pcps': 'cron(35 10 ? * MON *)',
 };
 export const FRESHNESS_SCHEDULE = 'cron(45 11 * * ? *)';
+/**
+ * 儀表板預先計算（P2f D1）：央行 17:35 擷取＋curate 約 2 分鐘 → 18:10 一定是當天的快照；避開模擬器的 :05／:20／:50。
+ * Dashboard pre-computation: after the 17:35 CBC ingest and its curate run; away from the simulator's minutes.
+ */
+export const DASHBOARD_SCHEDULE = 'cron(10 18 * * ? *)';
+
 
 /**
  * 採購分析（P2e，docs/05、ADR-032 D3／D4／D7／D8；規格 2026-12-13）：
@@ -58,6 +65,7 @@ export const FRESHNESS_SCHEDULE = 'cron(45 11 * * ? *)';
  * | 規則（brewline bus）`…-data-quality-failed`、`…-data-stale` | → `ops-alerts`（每次都通知，不受告警狀態影響）；DLQ＝`procurement-dlq` |
  * | `procurement-dlq`＋告警 | 每環境第 13 個告警（ADR-030 D9 修訂：每環境 ≤ 13）|
  * | Glue 表（raw、curated）| partition projection，CDK 定義（D4）；table properties 記錄出處（docs/12 §5）|
+ * | 預先計算函數 `brewline-<env>-procurement-analytics`＋每日 18:10 排程（P2f D1） | 最新快照 → `analytics/serving/procurement/dashboard.json`（staff API 只讀這個檔）；失敗 → DLQ |
  */
 export class ProcurementStack extends Stack {
   public static parameterPrefix(envName: EnvName): string {
@@ -67,6 +75,11 @@ export class ProcurementStack extends Stack {
   /** 擷取函數的角色名稱（bus 白名單用，events stack 先部署）/ Ingest role name (bus allow-list). */
   public static ingestRoleName(envName: EnvName): string {
     return `brewline-${envName}-procurement-ingest`;
+  }
+
+  /** 儀表板預先計算函數的角色名稱（A3 加進 bus 白名單）/ Analytics role name (bus allow-list in A3). */
+  public static analyticsRoleName(envName: EnvName): string {
+    return `brewline-${envName}-procurement-analytics`;
   }
 
   public static curateRoleName(envName: EnvName): string {
@@ -196,6 +209,74 @@ export class ProcurementStack extends Stack {
       }),
     });
 
+    // --- 3b) 儀表板預先計算（P2f D1）/ Dashboard pre-computation ---
+    // 角色名稱固定（規格 §2）：A3 發 GreenLotAging 時加進 bus 白名單；現在就固定，避免 A3 改名造成角色重建。
+    // Fixed role name: A3 adds it to the bus allow-list; fixing it now avoids a role replacement in A3.
+    const analytics = new BrewlineFunction(this, 'Analytics', {
+      envName,
+      lambda: props.lambda,
+      module: 'procurement',
+      name: 'analytics',
+      entry: 'procurement/src/handlers/analytics.ts',
+      description: 'Latest curated snapshots → analytics/serving/procurement/dashboard.json (P2f; the staff API reads only this file)',
+      reservedConcurrency: props.lambda.reservedConcurrency.procurementAnalytics,
+      timeout: Duration.seconds(120),
+      roleName: ProcurementStack.analyticsRoleName(envName),
+      environment: {
+        LAKE_BUCKET: bucketName,
+        WORKGROUP: workgroupName,
+        ENV_NAME: envName,
+        ENABLED_SOURCES: enabled.join(','),
+        POWERTOOLS_SERVICE_NAME: 'procurement-analytics',
+      },
+    });
+    const analyticsStatements = [
+      new iam.PolicyStatement({
+        sid: 'Athena',
+        actions: ['athena:StartQueryExecution', 'athena:GetQueryExecution', 'athena:GetQueryResults'],
+        resources: [`arn:${this.partition}:athena:${this.region}:${this.account}:workgroup/${workgroupName}`],
+      }),
+      new iam.PolicyStatement({
+        sid: 'Catalog',
+        actions: ['glue:GetDatabase', 'glue:GetTable', 'glue:GetPartition', 'glue:GetPartitions'],
+        resources: [glueArn('catalog', ''), glueArn('database/', CURATED_DATABASE), ...sources.map((s) => glueArn('table/', `${CURATED_DATABASE}/${s.curatedTable}`))],
+      }),
+      new iam.PolicyStatement({
+        sid: 'ListSnapshots',
+        actions: ['s3:ListBucket'],
+        resources: [bucketArn],
+        conditions: { StringLike: { 's3:prefix': sources.map((s) => `curated/${s.curatedTable}/*`) } },
+      }),
+      new iam.PolicyStatement({ sid: 'ReadCurated', actions: ['s3:GetObject'], resources: curObjs }),
+      // 只有這一個鍵（D1）；A1 只寫，A3 比對前一份時才加讀取 / This one key only; read is added in A3.
+      new iam.PolicyStatement({ sid: 'WriteServing', actions: ['s3:PutObject'], resources: [`${bucketArn}/${SERVING_KEY}`] }),
+      new iam.PolicyStatement({ sid: 'BucketLocation', actions: ['s3:GetBucketLocation'], resources: [bucketArn, resultsArn] }),
+      new iam.PolicyStatement({ sid: 'ListResults', actions: ['s3:ListBucket', 's3:ListBucketMultipartUploads'], resources: [resultsArn] }),
+      new iam.PolicyStatement({
+        sid: 'ReadWriteResults',
+        actions: ['s3:GetObject', 's3:PutObject', 's3:AbortMultipartUpload', 's3:ListMultipartUploadParts'],
+        resources: [`${resultsArn}/athena/*`],
+      }),
+      new iam.PolicyStatement({
+        sid: 'KmsViaS3',
+        actions: ['kms:GenerateDataKey', 'kms:Decrypt'],
+        resources: [keyArn],
+        conditions: { StringEquals: { 'kms:ViaService': `s3.${this.region}.amazonaws.com`, 'kms:EncryptionContext:aws:s3:arn': [bucketArn, resultsArn] } },
+      }),
+    ];
+    for (const st of analyticsStatements) analytics.role.addToPolicy(st);
+    analytics.function.configureAsyncInvoke({ retryAttempts: 2, maxEventAge: Duration.hours(6), onFailure: new destinations.SqsDestination(dlq) });
+    for (const p of sources.map((s) => `curated/${s.curatedTable}/*`)) {
+      Validations.of(analytics.role).acknowledge({
+        id: `AwsSolutions-IAM5[Resource::<SsmParameterValuebrewline${envName}lakebucketarnC96584B6F00A464EAD1953AFF4B05118Parameter>/${p}]`,
+        reason: 'Curated snapshots are Athena-named Parquet files under snapshot=<dt>/; the prefix cannot be narrower (P2f).',
+      });
+    }
+    Validations.of(analytics.role).acknowledge({
+      id: `AwsSolutions-IAM5[Resource::arn:aws:s3:::<SsmParameterValuebrewline${envName}lakeresultsbucketnameC96584B6F00A464EAD1953AFF4B05118Parameter>/athena/*]`,
+      reason: 'Athena writes query results under the workgroup-enforced athena/ prefix with generated names.',
+    });
+
     // 前綴萬用字元的 cdk-nag 例外（每天每來源一個物件，鍵含日期）/ Prefix wildcards: one object per source per day.
     const bucketToken = `<SsmParameterValuebrewline${envName}lakebucketarnC96584B6F00A464EAD1953AFF4B05118Parameter>`;
     const resultsToken = `arn:aws:s3:::<SsmParameterValuebrewline${envName}lakeresultsbucketnameC96584B6F00A464EAD1953AFF4B05118Parameter>`;
@@ -248,8 +329,9 @@ export class ProcurementStack extends Stack {
       }),
     });
     schedulerRole.addToPolicy(new iam.PolicyStatement({ sid: 'InvokeIngest', actions: ['lambda:InvokeFunction'], resources: [ingest.function.functionArn] }));
+    schedulerRole.addToPolicy(new iam.PolicyStatement({ sid: 'InvokeAnalytics', actions: ['lambda:InvokeFunction'], resources: [analytics.function.functionArn] }));
     dlq.grantSendMessages(schedulerRole);
-    const schedule = (cid: string, name: string, expression: string, input: object, description: string) => {
+    const schedule = (cid: string, name: string, expression: string, input: object, description: string, targetArn = ingest.function.functionArn) => {
       const s = new scheduler.CfnSchedule(this, cid, {
         name,
         groupName,
@@ -259,7 +341,7 @@ export class ProcurementStack extends Stack {
         flexibleTimeWindow: { mode: 'OFF' },
         state: 'ENABLED',
         target: {
-          arn: ingest.function.functionArn,
+          arn: targetArn,
           roleArn: schedulerRole.roleArn,
           input: JSON.stringify(input),
           retryPolicy: { maximumRetryAttempts: 2 },
@@ -273,6 +355,14 @@ export class ProcurementStack extends Stack {
       schedule(`Schedule_${s.id}`, `brewline-${envName}-procurement-${s.id}`, SOURCE_SCHEDULES[s.id], { source: s.id }, `Ingest ${s.id} (${s.dataSourceId}) into raw/${s.id}/`);
     }
     schedule('FreshnessSchedule', `brewline-${envName}-procurement-freshness`, FRESHNESS_SCHEDULE, { check: 'freshness' }, 'Daily freshness check of procurement curated tables → DataStale');
+    schedule(
+      'DashboardSchedule',
+      `brewline-${envName}-procurement-dashboard`,
+      DASHBOARD_SCHEDULE,
+      { build: 'dashboard' },
+      'Daily dashboard pre-computation → analytics/serving/procurement/dashboard.json (P2f)',
+      analytics.function.functionArn,
+    );
 
     // --- 6) DataQualityFailed／DataStale → 維運主題 / Data-quality events → ops topic ---
     const bus = events.EventBus.fromEventBusArn(this, 'Bus', busArn);
@@ -385,6 +475,7 @@ export class ProcurementStack extends Stack {
       ['dlq-arn', 'DlqArn', dlq.queueArn, 'Procurement module DLQ ARN (ADR-032 D8)'],
       ['dlq-url', 'DlqUrl', dlq.queueUrl, 'Procurement module DLQ URL'],
       ['ingest-function-name', 'IngestFunctionName', ingest.function.functionName, 'Procurement ingest function name'],
+      ['analytics-function-name', 'AnalyticsFunctionName', analytics.function.functionName, 'Procurement dashboard pre-computation function name (P2f)'],
       ['curate-state-machine-arn', 'CurateStateMachineArn', curate.stateMachine.stateMachineArn, 'Procurement curate state machine ARN'],
     ];
     for (const [name, outputId, value, description] of outputs) {
