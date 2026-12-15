@@ -77,6 +77,8 @@ export interface LambdaSettings {
     readonly ediParser: number;
     /** 採購資料擷取（P2e；1 = 同一時間只跑一個來源或新鮮度檢查）/ Procurement ingest (1 = one run at a time). */
     readonly procurementIngest: number;
+    /** 採購儀表板預先計算（P2f；1 = 同一時間只跑一次）/ Procurement dashboard pre-computation (1 = one run at a time). */
+    readonly procurementAnalytics: number;
   };
 }
 
@@ -273,7 +275,7 @@ export const ENVIRONMENTS: Record<EnvName, BrewlineEnv> = {
     },
     lambda: {
       logRetentionDays: 7, // COST-007
-      reservedConcurrency: { preTokenGeneration: 5, api: 5, customResource: 1, streamPublisher: 2, notifier: 1, replenish: 2, simulator: 1, traceProjector: 2, voyageDetector: 1, ediParser: 1, procurementIngest: 1 },
+      reservedConcurrency: { preTokenGeneration: 5, api: 5, customResource: 1, streamPublisher: 2, notifier: 1, replenish: 2, simulator: 1, traceProjector: 2, voyageDetector: 1, ediParser: 1, procurementIngest: 1, procurementAnalytics: 1 },
     },
     api: {
       throttleRateLimit: 10,
@@ -344,7 +346,7 @@ export const ENVIRONMENTS: Record<EnvName, BrewlineEnv> = {
     },
     lambda: {
       logRetentionDays: 30, // COST-007
-      reservedConcurrency: { preTokenGeneration: 10, api: 10, customResource: 1, streamPublisher: 2, notifier: 1, replenish: 2, simulator: 1, traceProjector: 2, voyageDetector: 1, ediParser: 1, procurementIngest: 1 },
+      reservedConcurrency: { preTokenGeneration: 10, api: 10, customResource: 1, streamPublisher: 2, notifier: 1, replenish: 2, simulator: 1, traceProjector: 2, voyageDetector: 1, ediParser: 1, procurementIngest: 1, procurementAnalytics: 1 },
     },
     api: {
       throttleRateLimit: 50,

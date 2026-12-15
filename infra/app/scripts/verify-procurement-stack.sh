@@ -67,19 +67,23 @@ check "Ingest async on-failure → DLQ" "$(jq -r '.DestinationConfig.OnFailure.D
 # --- 3) 排程 / Schedules ---
 group="brewline-${env_name}-procurement"
 names=$(aws scheduler list-schedules --group-name "$group" --region "$region" --output json | jq -c '[.Schedules[].Name] | sort')
-want_names=(); for s in "${sources[@]}" freshness; do want_names+=("brewline-${env_name}-procurement-${s}"); done
+want_names=(); for s in "${sources[@]}" freshness dashboard; do want_names+=("brewline-${env_name}-procurement-${s}"); done
 check "Schedules in group" "$names" "$(jlist "${want_names[@]}" | jq -c sort)"
-for s in "${sources[@]}" freshness; do
+afn="brewline-${env_name}-procurement-analytics"
+for s in "${sources[@]}" freshness dashboard; do
   sc=$(aws scheduler get-schedule --group-name "$group" --name "brewline-${env_name}-procurement-${s}" --region "$region" --output json)
+  # 儀表板排程 → analytics 函數（P2f D1）；其他 → 擷取函數 / dashboard → analytics; the rest → ingest.
+  if [[ "$s" == dashboard ]]; then want_fn="$afn"; else want_fn="$fn"; fi
   check "Schedule ${s} state"    "$(jq -r .State <<<"$sc")" "ENABLED"
   check "Schedule ${s} timezone" "$(jq -r .ScheduleExpressionTimezone <<<"$sc")" "Asia/Taipei"
   check "Schedule ${s} window"   "$(jq -r .FlexibleTimeWindow.Mode <<<"$sc")" "OFF"
-  check "Schedule ${s} target"   "$(jq -r '.Target.Arn | endswith(":function:'"$fn"'")' <<<"$sc")" "true"
+  check "Schedule ${s} target"   "$(jq -r '.Target.Arn | endswith(":function:'"$want_fn"'")' <<<"$sc")" "true"
+  check "Schedule ${s} retries"  "$(jq -r .Target.RetryPolicy.MaximumRetryAttempts <<<"$sc")" "2"
   check "Schedule ${s} DLQ"      "$(jq -r '.Target.DeadLetterConfig.Arn // "none"' <<<"$sc")" "$dlq_arn"
 done
 # 時間與輸入（A2 補上 freshness，A1 漏驗）/ Expression and input per schedule (A2 adds freshness, missed in A1).
 sched=(); for s in "${sources[@]}"; do sched+=("${s}|${cron_of[$s]}|{\"source\":\"${s}\"}"); done
-for e in "${sched[@]}" 'freshness|cron(45 11 * * ? *)|{"check":"freshness"}'; do
+for e in "${sched[@]}" 'freshness|cron(45 11 * * ? *)|{"check":"freshness"}' 'dashboard|cron(10 18 * * ? *)|{"build":"dashboard"}'; do
   IFS='|' read -r s want_expr want_input <<<"$e"
   sc=$(aws scheduler get-schedule --group-name "$group" --name "brewline-${env_name}-procurement-${s}" --region "$region" --output json)
   check "Schedule ${s} expression" "$(jq -r .ScheduleExpression <<<"$sc")" "$want_expr"
@@ -208,6 +212,50 @@ check "Curate DeleteObject quarantine/ (neg)"   "$(sim "$crole" s3:DeleteObject 
 check "Curate Glue CreateTable (neg)"           "$(sim "$crole" glue:CreateTable "arn:aws:glue:${region}:${account}:table/brewline_curated/x")" "implicitDeny"
 check "Curate lambda:InvokeFunction (neg)"      "$(sim "$crole" lambda:InvokeFunction "arn:aws:lambda:${region}:${account}:function:x")" "implicitDeny"
 check "Curate Athena primary (neg)"             "$(sim "$crole" athena:StartQueryExecution "arn:aws:athena:${region}:${account}:workgroup/primary")" "implicitDeny"
+
+# --- 9b) 儀表板預先計算（P2f A1）/ Dashboard pre-computation ---
+check "Analytics function name" "$(out AnalyticsFunctionName)" "$afn"
+check "SSM analytics-function-name = output" "$(ssm "/brewline/${env_name}/procurement/analytics-function-name")" "$afn"
+acfg=$(aws lambda get-function-configuration --function-name "$afn" --region "$region" --output json)
+check "Analytics runtime"      "$(jq -r .Runtime <<<"$acfg")" "nodejs24.x"
+check "Analytics architecture" "$(jq -c .Architectures <<<"$acfg")" '["arm64"]'
+check "Analytics tracing"      "$(jq -r .TracingConfig.Mode <<<"$acfg")" "Active"
+check "Analytics timeout (s)"  "$(jq -r .Timeout <<<"$acfg")" "120"
+check "Analytics role name"    "$(jq -r '.Role | split("/") | last' <<<"$acfg")" "$afn"
+check "Analytics reserved concurrency" "$(aws lambda get-function-concurrency --function-name "$afn" --region "$region" \
+  --query ReservedConcurrentExecutions --output text)" "1"
+aeic=$(aws lambda get-function-event-invoke-config --function-name "$afn" --region "$region" --output json)
+check "Analytics async retries" "$(jq -r .MaximumRetryAttempts <<<"$aeic")" "2"
+check "Analytics async on-failure → DLQ" "$(jq -r '.DestinationConfig.OnFailure.Destination // "none"' <<<"$aeic")" "$dlq_arn"
+arole=$(jq -r .Role <<<"$acfg")
+serving="${lake_arn}/analytics/serving/procurement/dashboard.json"
+check "Analytics PutObject dashboard.json"             "$(sim "$arole" s3:PutObject "$serving")" "allowed"
+check "Analytics GetObject curated fx"                 "$(sim "$arole" s3:GetObject "${lake_arn}/curated/fx_usd_twd_daily/snapshot=2026-12-15/x")" "allowed"
+check "Analytics Athena in workgroup"                  "$(sim "$arole" athena:StartQueryExecution "arn:aws:athena:${region}:${account}:workgroup/${workgroup}")" "allowed"
+check "Analytics PutObject other serving key (neg)"    "$(sim "$arole" s3:PutObject "${lake_arn}/analytics/serving/procurement/other.json")" "implicitDeny"
+check "Analytics PutObject curated/ (neg)"             "$(sim "$arole" s3:PutObject "${lake_arn}/curated/fx_usd_twd_daily/snapshot=2026-12-15/x")" "implicitDeny"
+check "Analytics GetObject raw/ (neg)"                 "$(sim "$arole" s3:GetObject "${lake_arn}/raw/cbc-fx/dt=2026-12-15/x")" "implicitDeny"
+check "Analytics DeleteObject dashboard.json (neg)"    "$(sim "$arole" s3:DeleteObject "$serving")" "implicitDeny"
+check "Analytics Athena primary (neg)"                 "$(sim "$arole" athena:StartQueryExecution "arn:aws:athena:${region}:${account}:workgroup/primary")" "implicitDeny"
+check "Analytics PutEvents (neg, A3 adds it)"          "$(sim "$arole" events:PutEvents "$bus_arn" --context-entries "$src_ctx")" "implicitDeny"
+check "Analytics DynamoDB GetItem (neg, A3 adds Query)" "$(sim "$arole" dynamodb:GetItem "$table_arn")" "implicitDeny"
+check "Analytics KMS direct (neg)"                     "$(sim "$arole" kms:Decrypt "$key_arn")" "implicitDeny"
+check "Analytics GetObject coffee (${want_imf})"       "$(sim "$arole" s3:GetObject "${lake_arn}/curated/coffee_price_monthly/snapshot=2026-12-15/x")" "$want_imf"
+# 內容要 kms:Decrypt，唯讀角色沒有（verify-lake-stack.sh #19）→ 只看物件中繼資料；內容由單元測試與手動 M1 檢查。
+# Reading the content needs kms:Decrypt, which this role lacks: check metadata only (content: unit tests + manual M1).
+herr=$(aws s3api head-object --bucket "$lake" --key analytics/serving/procurement/dashboard.json --region "$region" --output json 2>&1) && hrc=0 || hrc=$?
+if [[ $hrc -eq 0 ]]; then
+  check "dashboard.json SSE" "$(jq -r .ServerSideEncryption <<<"$herr")" "aws:kms"
+  check "dashboard.json KMS key = data CMK" "$(jq -r .SSEKMSKeyId <<<"$herr")" "$key_arn"
+  check "dashboard.json content type" "$(jq -r .ContentType <<<"$herr")" "application/json; charset=utf-8"
+  check "dashboard.json size < 1 MB" "$(jq -r '.ContentLength < 1048576' <<<"$herr")" "true"
+  echo "ℹ️  dashboard.json last modified: $(jq -r .LastModified <<<"$herr")"
+elif grep -q '(404)' <<<"$herr"; then
+  echo "⏭  No dashboard.json yet (first build: 18:10 Asia/Taipei or a manual invoke, spec M1)"
+elif grep -q '(403)' <<<"$herr"; then
+  # 「看不到」不等於「不存在」：這個角色不是使用者，判定交給手動 M1 / Forbidden is not "absent": leave it to M1.
+  echo "ℹ️  dashboard.json metadata not visible to this role (403); checked manually in M1"
+else check "dashboard.json head-object" "error: ${herr:0:80}" "200, 403 or 404"; fi
 
 # --- 10) 有快照時：最新快照存在（沒有就略過）/ Latest snapshot, when there is one ---
 for s in "${sources[@]}"; do

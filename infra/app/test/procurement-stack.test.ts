@@ -7,7 +7,8 @@ import { applyStandardTags, RequiredTagsChecker } from '../lib/aspects/required-
 import { ENVIRONMENTS, EnvName } from '../lib/config';
 import { CurateWorkflow } from '../lib/constructs/curate-workflow';
 import { EventsStack } from '../lib/stacks/events-stack';
-import { FRESHNESS_SCHEDULE, ProcurementStack, SOURCE_SCHEDULES } from '../lib/stacks/procurement-stack';
+import { SERVING_KEY } from '../../../services/procurement/src/dashboard/model';
+import { DASHBOARD_SCHEDULE, FRESHNESS_SCHEDULE, ProcurementStack, SOURCE_SCHEDULES } from '../lib/stacks/procurement-stack';
 
 function build(envName: EnvName) {
   const app = new App({ context: { 'aws:cdk:bundling-stacks': [] } });
@@ -191,9 +192,9 @@ describe.each(['dev', 'prod'] as const)('ProcurementStack (%s)', (envName) => {
     expect(r.Targets[0].InputTransformer.InputTemplate).toBe('{"key":<detail-object-key>}');
   });
 
-  test('schedules: one per source + freshness, Asia/Taipei, OFF, retries 2 + DLQ; role trusts the schedule GROUP', () => {
+  test('schedules: one per source + freshness + dashboard (P2f), Asia/Taipei, OFF, retries 2 + DLQ; role trusts the schedule GROUP', () => {
     const schedules = Object.values(t.findResources('AWS::Scheduler::Schedule')).map((s) => s.Properties);
-    expect(schedules.map((s) => s.Name).sort()).toEqual([...enabled, 'freshness'].map((x) => `brewline-${envName}-procurement-${x}`).sort());
+    expect(schedules.map((s) => s.Name).sort()).toEqual([...enabled, 'freshness', 'dashboard'].map((x) => `brewline-${envName}-procurement-${x}`).sort());
     for (const s of schedules) {
       expect(s).toMatchObject({ GroupName: `brewline-${envName}-procurement`, ScheduleExpressionTimezone: 'Asia/Taipei', FlexibleTimeWindow: { Mode: 'OFF' } });
       expect(s.Target.RetryPolicy.MaximumRetryAttempts).toBe(2);
@@ -205,8 +206,64 @@ describe.each(['dev', 'prod'] as const)('ProcurementStack (%s)', (envName) => {
       expect(schedules.find((s) => s.Name.endsWith('imf-pcps'))!).toMatchObject({ ScheduleExpression: 'cron(35 10 ? * MON *)', Target: { Input: '{"source":"imf-pcps"}' } });
     }
     expect(schedules.find((s) => s.Name.endsWith('freshness'))!).toMatchObject({ ScheduleExpression: FRESHNESS_SCHEDULE, Target: { Input: '{"check":"freshness"}' } });
+    // P2f D1：每日 18:10 → analytics 函數；其他排程都 → 擷取函數 / 18:10 → analytics; all others → ingest.
+    const dash = schedules.find((s) => s.Name.endsWith('dashboard'))!;
+    expect(dash).toMatchObject({ ScheduleExpression: 'cron(10 18 * * ? *)', Target: { Input: '{"build":"dashboard"}' } });
+    expect(DASHBOARD_SCHEDULE).toBe('cron(10 18 * * ? *)');
+    expect(JSON.stringify(dash.Target.Arn)).toContain('AnalyticsFunction');
+    for (const s of schedules.filter((x) => !x.Name.endsWith('dashboard'))) expect(JSON.stringify(s.Target.Arn)).toContain('IngestFunction');
     const role = Object.values(t.findResources('AWS::IAM::Role')).find((r) => r.Properties.RoleName === `brewline-${envName}-procurement-scheduler`)!;
     expect(JSON.stringify(role.Properties.AssumeRolePolicyDocument)).toContain(`schedule-group/brewline-${envName}-procurement`);
+  });
+
+  test('analytics (P2f D1): standard function, concurrency 1, 120 s, async retries 2 → procurement-dlq, same ENABLED_SOURCES', () => {
+    t.hasResourceProperties('AWS::Lambda::Function', {
+      FunctionName: `brewline-${envName}-procurement-analytics`,
+      Runtime: 'nodejs24.x',
+      Architectures: ['arm64'],
+      ReservedConcurrentExecutions: 1,
+      Timeout: 120,
+      Environment: { Variables: Match.objectLike({ ENABLED_SOURCES: enabled.join(','), ENV_NAME: envName, LAKE_BUCKET: Match.anyValue(), WORKGROUP: Match.anyValue() }) },
+    });
+    const invoke = Object.values(t.findResources('AWS::Lambda::EventInvokeConfig')).map((x) => x.Properties);
+    expect(invoke).toHaveLength(2); // ingest＋analytics，都進 DLQ / both go to the DLQ
+    for (const c of invoke) {
+      expect(c.MaximumRetryAttempts).toBe(2);
+      expect(c.DestinationConfig.OnFailure.Destination['Fn::GetAtt']).toEqual([expect.stringMatching(/^Dlq/), 'Arn']);
+    }
+    // 角色名稱固定（A3 進 bus 白名單）；A1 還不發事件 → 還不在白名單 / Fixed name; not allow-listed until A3.
+    t.hasResourceProperties('AWS::IAM::Role', { RoleName: `brewline-${envName}-procurement-analytics` });
+    expect(EventsStack.publisherRoleNames(envName, cfg.api.orderTests)).not.toContain(ProcurementStack.analyticsRoleName(envName));
+  });
+
+  test('analytics IAM: write only the dashboard key; read only enabled curated tables; Athena in the workgroup; nothing else', () => {
+    const st = statements(t, 'AnalyticsRole');
+    const a = acts(t, 'AnalyticsRole');
+    const r = res(t, 'AnalyticsRole');
+    const write = st.find((x) => x.Sid === 'WriteServing')!;
+    expect(write.Action).toBe('s3:PutObject');
+    expect(JSON.stringify(write.Resource)).toContain(`/${SERVING_KEY}`);
+    expect(JSON.stringify(write.Resource)).not.toContain('*');
+    // PutObject 只出現在 serving 鍵與 Athena 結果 / PutObject only on the serving key and Athena results.
+    const puts = st.filter((x) => ([] as string[]).concat(x.Action).includes('s3:PutObject')).map((x) => x.Sid).sort();
+    expect(puts).toEqual(['ReadWriteResults', 'WriteServing']);
+    for (const x of enabled) expect(r).toContain(`/curated/${curatedOf(x)}/*`);
+    expect(r).not.toContain('/raw/');
+    expect(r).not.toContain('/quarantine/');
+    for (const forbidden of ['s3:DeleteObject', 'events:PutEvents', 'states:StartExecution', 'lambda:InvokeFunction', 's3:*', 'glue:CreateTable', 'glue:UpdateTable']) {
+      expect(a).not.toContain(forbidden);
+    }
+    expect(a.some((x) => x.startsWith('dynamodb:'))).toBe(false); // A3 才加 / added in A3
+    const athena = st.find((x) => x.Sid === 'Athena')!;
+    expect(JSON.stringify(athena.Resource)).toContain('workgroup/');
+    const kms = st.find((x) => x.Sid === 'KmsViaS3')!;
+    expect(kms.Condition!.StringEquals!['kms:ViaService']).toBe('s3.ap-east-2.amazonaws.com');
+    if (!enabled.includes('imf-pcps')) expect(r).not.toContain('coffee_price_monthly');
+  });
+
+  test('scheduler role may invoke exactly the ingest and analytics functions', () => {
+    const st = statements(t, 'SchedulerRole').filter((x) => ([] as string[]).concat(x.Action).includes('lambda:InvokeFunction'));
+    expect(st.map((x) => x.Sid).sort()).toEqual(['InvokeAnalytics', 'InvokeIngest']);
   });
 
   test('data-quality rules on the brewline bus → ops topic with DLQ; one alarm (13th per env) wired to the topic', () => {
