@@ -229,6 +229,11 @@ export interface ProcurementSettings {
    * Sources enabled in this environment. IMF joins Prod only after IMF's written confirmation.
    */
   readonly sources: readonly SourceId[];
+  /**
+   * 生豆老化門檻（月，P2f A3 D6）：最後抵達（推定入庫）距今超過這個月數 → 老化、通知一次（D7）。
+   * Green-lot aging threshold in months since the latest arrival (estimated intake).
+   */
+  readonly agingThresholdMonths: number;
 }
 
 export interface BrewlineEnv {
@@ -325,7 +330,7 @@ export const ENVIRONMENTS: Record<EnvName, BrewlineEnv> = {
       smokeTable: true,
       orderEventsLogRetentionDays: 7,
     },
-    procurement: { allowTestHooks: true, sources: ['cbc-fx', 'open-meteo', 'imf-pcps'] }, // D8：Dev 手動注入 / Dev injection
+    procurement: { allowTestHooks: true, sources: ['cbc-fx', 'open-meteo', 'imf-pcps'], agingThresholdMonths: 6 }, // D8：Dev 手動注入 / Dev injection
   },
   prod: {
     name: 'prod',
@@ -406,7 +411,7 @@ export const ENVIRONMENTS: Record<EnvName, BrewlineEnv> = {
       orderEventsLogRetentionDays: 30,
     },
     // Prod 拒絕注入與 now；IMF 等書面確認（2026-12-14 已寄信）/ Prod rejects the test hooks; IMF awaits written confirmation.
-    procurement: { allowTestHooks: false, sources: ['cbc-fx', 'open-meteo'] },
+    procurement: { allowTestHooks: false, sources: ['cbc-fx', 'open-meteo'], agingThresholdMonths: 6 },
   },
 };
 

@@ -978,6 +978,27 @@ components:
             status: { type: string, enum: [ok, source_not_enabled, baseline_missing] }
             baseline: { type: string }
             attribution: { type: string }
+        green_aging:
+          type: object
+          description: >-
+            生豆老化（P2f A3）。入庫是推定值：最後一筆已抵達貨運的 ata，沒有庫存公斤數。舊檔（A3 之前）沒有這個區塊。
+            Green-lot aging; intake is estimated from the latest arrival. Absent in files written before A3.
+          properties:
+            status: { type: string, enum: [ok] }
+            threshold_months: { type: integer, minimum: 1 }
+            intake_basis: { type: string }
+            lots:
+              type: array
+              items:
+                type: object
+                required: [lot_id, status, aging]
+                properties:
+                  lot_id: { type: string }
+                  status: { type: string, enum: [ok, no_arrival_yet, no_intake_record] }
+                  last_arrival_date: { type: string, format: date, description: 台北日期；只有 status = ok / Taipei date, ok only }
+                  months_in_stock: { type: integer, description: 整月差 / whole months }
+                  aging: { type: boolean, description: months_in_stock > threshold_months }
+                  synthetic: { type: boolean }
         sources: { type: object, description: 各來源使用的快照日期 / snapshot date per source }
     LandedCostRequest:
       type: object

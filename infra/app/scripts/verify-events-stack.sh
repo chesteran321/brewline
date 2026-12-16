@@ -44,7 +44,8 @@ want_allowed=$(jq -nc --arg p "$publisher_role" --arg a "$account" --arg e "$env
   [$p, "arn:aws:iam::\($a):role/brewline-\($e)-orders-replenish",
    "arn:aws:iam::\($a):role/aws-reserved/sso.amazonaws.com/*/AWSReservedSSO_Admin_*",
    "arn:aws:iam::\($a):role/brewline-\($e)-procurement-ingest",
-   "arn:aws:iam::\($a):role/brewline-\($e)-procurement-curate"]
+   "arn:aws:iam::\($a):role/brewline-\($e)-procurement-curate",
+   "arn:aws:iam::\($a):role/brewline-\($e)-procurement-analytics"]
   + (if $t == "true" then ["arn:aws:iam::\($a):role/brewline-\($e)-orders-tests"] else [] end) | sort')
 # CDK 以 StatementId `cdk-<sid>` 建立 / CDK names the statement `cdk-<sid>`.
 check "Bus policy: Deny PutEvents statement" "$(jq -r '.Sid // "missing"' <<<"$deny")" "cdk-DenyPutEventsExceptKnownPublishers"

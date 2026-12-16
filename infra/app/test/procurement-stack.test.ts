@@ -8,6 +8,8 @@ import { ENVIRONMENTS, EnvName } from '../lib/config';
 import { CurateWorkflow } from '../lib/constructs/curate-workflow';
 import { EventsStack } from '../lib/stacks/events-stack';
 import { SERVING_KEY } from '../../../services/procurement/src/dashboard/model';
+import { META_ATTRIBUTES } from '../../../services/procurement/src/dashboard/aging-repo';
+import { EDGE_ATTRIBUTES } from '../../../services/shipment/src/edge-attributes';
 import { DASHBOARD_SCHEDULE, FRESHNESS_SCHEDULE, ProcurementStack, SOURCE_SCHEDULES } from '../lib/stacks/procurement-stack';
 
 function build(envName: EnvName) {
@@ -231,34 +233,88 @@ describe.each(['dev', 'prod'] as const)('ProcurementStack (%s)', (envName) => {
       expect(c.MaximumRetryAttempts).toBe(2);
       expect(c.DestinationConfig.OnFailure.Destination['Fn::GetAtt']).toEqual([expect.stringMatching(/^Dlq/), 'Arn']);
     }
-    // 角色名稱固定（A3 進 bus 白名單）；A1 還不發事件 → 還不在白名單 / Fixed name; not allow-listed until A3.
+    // 角色名稱固定；A3 起發 GreenLotAging → 在 bus 白名單（RSK-017）/ Fixed name, allow-listed on the bus from A3.
     t.hasResourceProperties('AWS::IAM::Role', { RoleName: `brewline-${envName}-procurement-analytics` });
-    expect(EventsStack.publisherRoleNames(envName, cfg.api.orderTests)).not.toContain(ProcurementStack.analyticsRoleName(envName));
+    expect(EventsStack.publisherRoleNames(envName, cfg.api.orderTests)).toContain(ProcurementStack.analyticsRoleName(envName));
+    // A3：老化的環境變數；`now` 只有 Dev / Aging variables; the `now` hook only in Dev.
+    t.hasResourceProperties('AWS::Lambda::Function', {
+      FunctionName: `brewline-${envName}-procurement-analytics`,
+      Environment: {
+        Variables: Match.objectLike({
+          AGING_THRESHOLD_MONTHS: '6',
+          ALLOW_TEST_HOOKS: envName === 'dev' ? 'true' : 'false',
+          TABLE_NAME: Match.anyValue(),
+          EVENT_BUS_NAME: Match.anyValue(),
+        }),
+      },
+    });
   });
 
   test('analytics IAM: write only the dashboard key; read only enabled curated tables; Athena in the workgroup; nothing else', () => {
     const st = statements(t, 'AnalyticsRole');
     const a = acts(t, 'AnalyticsRole');
     const r = res(t, 'AnalyticsRole');
-    const write = st.find((x) => x.Sid === 'WriteServing')!;
-    expect(write.Action).toBe('s3:PutObject');
+    const write = st.find((x) => x.Sid === 'ServingReadWrite')!;
+    expect(write.Action).toEqual(['s3:GetObject', 's3:PutObject']);
     expect(JSON.stringify(write.Resource)).toContain(`/${SERVING_KEY}`);
     expect(JSON.stringify(write.Resource)).not.toContain('*');
     // PutObject 只出現在 serving 鍵與 Athena 結果 / PutObject only on the serving key and Athena results.
     const puts = st.filter((x) => ([] as string[]).concat(x.Action).includes('s3:PutObject')).map((x) => x.Sid).sort();
-    expect(puts).toEqual(['ReadWriteResults', 'WriteServing']);
+    expect(puts).toEqual(['ReadWriteResults', 'ServingReadWrite']);
+    // ListBucket 只為了讓不存在的前一份回 404：s3:prefix 完全等於這個鍵 / ListBucket only for a 404 on the serving key.
+    expect(st.find((x) => x.Sid === 'ListServingKey')!.Condition).toEqual({ StringEquals: { 's3:prefix': SERVING_KEY } });
     for (const x of enabled) expect(r).toContain(`/curated/${curatedOf(x)}/*`);
     expect(r).not.toContain('/raw/');
     expect(r).not.toContain('/quarantine/');
-    for (const forbidden of ['s3:DeleteObject', 'events:PutEvents', 'states:StartExecution', 'lambda:InvokeFunction', 's3:*', 'glue:CreateTable', 'glue:UpdateTable']) {
+    for (const forbidden of ['s3:DeleteObject', 'states:StartExecution', 'lambda:InvokeFunction', 's3:*', 'glue:CreateTable', 'glue:UpdateTable']) {
       expect(a).not.toContain(forbidden);
     }
-    expect(a.some((x) => x.startsWith('dynamodb:'))).toBe(false); // A3 才加 / added in A3
+    // A3：DynamoDB 只有 Query（允許）與 Scan（明確 Deny）/ DynamoDB: Query (allow) and Scan (explicit deny) only.
+    const allowedDdb = st.filter((x) => x.Effect === 'Allow').flatMap((x) => ([] as string[]).concat(x.Action)).filter((x) => x.startsWith('dynamodb:'));
+    expect([...new Set(allowedDdb)]).toEqual(['dynamodb:Query']);
     const athena = st.find((x) => x.Sid === 'Athena')!;
     expect(JSON.stringify(athena.Resource)).toContain('workgroup/');
     const kms = st.find((x) => x.Sid === 'KmsViaS3')!;
     expect(kms.Condition!.StringEquals!['kms:ViaService']).toBe('s3.ap-east-2.amazonaws.com');
     if (!enabled.includes('imf-pcps')) expect(r).not.toContain('coffee_price_monthly');
+  });
+
+  test('analytics IAM (A3): two Queries, each with Select = SPECIFIC_ATTRIBUTES and an attribute allow-list; no index; Scan denied', () => {
+    const st = statements(t, 'AnalyticsRole');
+    const edges = st.find((x) => x.Sid === 'QueryLotEdges')!;
+    const meta = st.find((x) => x.Sid === 'QueryShipmentMeta')!;
+    for (const [x, key, attrs] of [[edges, 'LOT#*', EDGE_ATTRIBUTES], [meta, 'SHIP#*', META_ATTRIBUTES]] as const) {
+      expect(x.Action).toBe('dynamodb:Query');
+      // 表本身（SSM token）；沒有 /index/ / The table itself, never an index.
+      expect(JSON.stringify(x.Resource)).not.toContain('index');
+      expect(x.Condition).toEqual({
+        'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': [key] },
+        StringEquals: { 'dynamodb:Select': 'SPECIFIC_ATTRIBUTES' },
+        'ForAllValues:StringEquals': { 'dynamodb:Attributes': [...attrs] },
+      });
+    }
+    // META 讀不到訂艙號、貨櫃號、船舶 ID / META can never expose booking, container or vessel identifiers.
+    expect(META_ATTRIBUTES).toEqual(['pk', 'sk', 'ata', 'status', 'synthetic']);
+    const deny = st.find((x) => x.Sid === 'DenyScan')!;
+    expect(deny).toMatchObject({ Effect: 'Deny', Action: 'dynamodb:Scan' });
+    expect(st.find((x) => x.Sid === 'KmsViaDynamoDb')!.Condition).toEqual({ StringEquals: { 'kms:ViaService': 'dynamodb.ap-east-2.amazonaws.com' } });
+    const pub = st.find((x) => x.Sid === 'PublishAging')!;
+    expect(pub.Action).toBe('events:PutEvents');
+    expect(pub.Condition).toEqual({ StringEquals: { 'events:source': 'brewline.procurement' } });
+    expect(st.filter((x) => ([] as string[]).concat(x.Action).includes('events:PutEvents'))).toHaveLength(1);
+  });
+
+  test('GreenLotAging rule (A3): brewline bus, source brewline.procurement → ops topic text, DLQ = procurement-dlq', () => {
+    const r = ruleNamed(t, `brewline-${envName}-green-lot-aging`);
+    expect(r.EventBusName).toBeDefined();
+    expect(r.EventPattern).toEqual({ source: ['brewline.procurement'], 'detail-type': ['GreenLotAging'] });
+    expect(r.Targets).toHaveLength(1);
+    expect(r.Targets[0].DeadLetterConfig.Arn['Fn::GetAtt'][0]).toMatch(/^Dlq/);
+    expect(r.Targets[0].RetryPolicy.MaximumRetryAttempts).toBe(3);
+    const tpl = r.Targets[0].InputTransformer.InputTemplate as string;
+    for (const k of ['lot_id', 'last_arrival_date', 'months_in_stock', 'threshold_months', 'synthetic', 'occurred_at']) expect(tpl).toContain(`<detail-${k}>`);
+    // P2e 的兩條規則說明不變（不產生無關 diff）/ The P2e rules keep their description.
+    expect(ruleNamed(t, `brewline-${envName}-data-stale`).Description).toBe('DataStale (procurement data) → ops alerts topic (P2e)');
   });
 
   test('scheduler role may invoke exactly the ingest and analytics functions', () => {
@@ -303,11 +359,12 @@ describe.each(['dev', 'prod'] as const)('ProcurementStack (%s)', (envName) => {
     } else expect(coffee).toBeUndefined();
   });
 
-  test('bus allow-list (events stack) includes exactly the two procurement role names', () => {
+  test('bus allow-list (events stack) includes exactly the three procurement role names (A3 adds analytics)', () => {
     const names = EventsStack.publisherRoleNames(envName, cfg.api.orderTests);
     expect(names).toContain(ProcurementStack.ingestRoleName(envName));
     expect(names).toContain(ProcurementStack.curateRoleName(envName));
-    expect(names.filter((n) => n.includes('procurement'))).toHaveLength(2);
+    expect(names).toContain(ProcurementStack.analyticsRoleName(envName));
+    expect(names.filter((n) => n.includes('procurement'))).toHaveLength(3);
   });
 
   test('cdk-nag and guardrails: no errors', () => {

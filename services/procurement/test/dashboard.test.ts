@@ -1,5 +1,6 @@
 import { AthenaClient, GetQueryExecutionCommand, GetQueryResultsCommand, StartQueryExecutionCommand } from '@aws-sdk/client-athena';
-import { ListObjectsV2Command, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { EventBridgeClient, PutEventsCommand } from '@aws-sdk/client-eventbridge';
+import { GetObjectCommand, ListObjectsV2Command, NoSuchKey, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { mockClient } from 'aws-sdk-client-mock';
 import {
   buildDashboard,
@@ -165,12 +166,17 @@ describe('dashboard SQL', () => {
 describe('analytics handler', () => {
   const s3m = mockClient(S3Client);
   const am = mockClient(AthenaClient);
+  const ebm = mockClient(EventBridgeClient);
+  // A3：老化不在這組測試的範圍（aging.test.ts）→ 沒有任何抵達 / No arrivals here; aging has its own tests.
+  const noArrivals = { lastArrival: async () => undefined };
   const header = { Data: [{ VarCharValue: 'h1' }, { VarCharValue: 'h2' }] };
   const row = (...v: string[]) => ({ Data: v.map((x) => ({ VarCharValue: x })) });
   beforeEach(() => {
     s3m.reset();
     am.reset();
+    ebm.reset();
     s3m.on(PutObjectCommand).resolves({});
+    s3m.on(GetObjectCommand).rejects(new NoSuchKey({ message: 'none', $metadata: {} }));
     s3m.on(ListObjectsV2Command).callsFake((i: { Prefix: string }) => ({ CommonPrefixes: [{ Prefix: `${i.Prefix}snapshot=2026-12-14/` }, { Prefix: `${i.Prefix}snapshot=2026-12-15/` }] }));
     am.on(StartQueryExecutionCommand).resolves({ QueryExecutionId: 'q1' });
     am.on(GetQueryExecutionCommand).resolvesOnce({ QueryExecution: { Status: { State: 'RUNNING' } } }).resolves({ QueryExecution: { Status: { State: 'SUCCEEDED' } } });
@@ -178,7 +184,10 @@ describe('analytics handler', () => {
     process.env.WORKGROUP = 'brewline-dev-analytics';
     process.env.ENV_NAME = 'dev';
     process.env.ENABLED_SOURCES = 'cbc-fx,open-meteo,imf-pcps';
-    setDepsForTesting({ s3: new S3Client({}), athena: new AthenaClient({}), now: () => NOW, pollMs: 0 });
+    process.env.EVENT_BUS_NAME = 'brewline-dev';
+    process.env.AGING_THRESHOLD_MONTHS = '6';
+    process.env.ALLOW_TEST_HOOKS = 'false';
+    setDepsForTesting({ s3: new S3Client({}), athena: new AthenaClient({}), eb: new EventBridgeClient({}), arrivals: noArrivals, now: () => NOW, pollMs: 0 });
   });
   afterEach(() => setDepsForTesting(undefined));
 
@@ -188,6 +197,8 @@ describe('analytics handler', () => {
       .resolvesOnce({ ResultSet: { Rows: [header, row('PCOFFOTM', '2026-11-01', '300.1'), row('PCOFFROB', '2026-11-01', '200.2')] } });
     const out = await handler({ build: 'dashboard' });
     expect(out).toMatchObject({ outcome: 'dashboard', fx: 'ok', coffee_price: 'ok', weather_anomaly: 'baseline_missing', fx_rows: 2, coffee_rows: 2 });
+    expect(out).toMatchObject({ green_lots: 8, green_aging: 0, green_notified: 0 });
+    expect(ebm.commandCalls(PutEventsCommand)).toHaveLength(0);
     const qs = am.commandCalls(StartQueryExecutionCommand).map((c) => c.args[0].input);
     expect(qs).toHaveLength(2);
     expect(qs.every((q) => q.WorkGroup === 'brewline-dev-analytics' && q.QueryString!.includes("snapshot = '2026-12-15'"))).toBe(true);
@@ -237,7 +248,7 @@ describe('analytics handler', () => {
     expect(s3m.commandCalls(PutObjectCommand)).toHaveLength(0);
   });
 
-  test.each([[{}], [{ build: 'weather-normals' }], [{ build: 'dashboard', now: '2027-01-01T00:00:00Z' }], [{ source: 'cbc-fx' }]])(
+  test.each([[{}], [{ build: 'weather-normals' }], [{ build: 'dashboard', now: 'tomorrow' }], [{ build: 'dashboard', x: 1 }], [{ source: 'cbc-fx' }]])(
     'unsupported payload %j → throws before any I/O',
     async (ev) => {
       await expect(handler(ev)).rejects.toThrow('unsupported event');

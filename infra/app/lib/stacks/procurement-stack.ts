@@ -10,10 +10,12 @@ import * as sns from 'aws-cdk-lib/aws-sns';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 import { Construct } from 'constructs';
-import { CURATED_DATABASE, DATA_EVENT_SOURCE, RAW_DATABASE, SOURCE_IDS, SourceId } from '../../../../services/procurement/src/model';
+import { CURATED_DATABASE, DATA_EVENT_SOURCE, PROCUREMENT_EVENT_SOURCE, RAW_DATABASE, SOURCE_IDS, SourceId } from '../../../../services/procurement/src/model';
 import { SOURCES } from '../../../../services/procurement/src/sources';
 import { BUCKET_MARKER, DQ_COLUMNS, DT_MARKER, curateSql } from '../../../../services/procurement/src/sql';
 import { SERVING_KEY } from '../../../../services/procurement/src/dashboard/model';
+import { META_ATTRIBUTES } from '../../../../services/procurement/src/dashboard/aging-repo';
+import { EDGE_ATTRIBUTES } from '../../../../services/shipment/src/edge-attributes';
 import { EnvName, LambdaSettings, ProcurementSettings } from '../config';
 import { BrewlineFunction } from '../constructs/brewline-function';
 import { CurateWorkflow } from '../constructs/curate-workflow';
@@ -66,6 +68,7 @@ export const DASHBOARD_SCHEDULE = 'cron(10 18 * * ? *)';
  * | `procurement-dlq`＋告警 | 每環境第 13 個告警（ADR-030 D9 修訂：每環境 ≤ 13）|
  * | Glue 表（raw、curated）| partition projection，CDK 定義（D4）；table properties 記錄出處（docs/12 §5）|
  * | 預先計算函數 `brewline-<env>-procurement-analytics`＋每日 18:10 排程（P2f D1） | 最新快照 → `analytics/serving/procurement/dashboard.json`（staff API 只讀這個檔）；失敗 → DLQ |
+ * | 生豆老化（P2f A3，D6／D7；analytics 角色在 bus 白名單） | 只讀 DynamoDB（兩種 Query，Select＋欄位白名單）→ 剛跨過門檻 → `GreenLotAging` → 規則 `…-green-lot-aging` → `ops-alerts` |
  */
 export class ProcurementStack extends Stack {
   public static parameterPrefix(envName: EnvName): string {
@@ -98,6 +101,8 @@ export class ProcurementStack extends Stack {
     const workgroupName = param(`${lakePrefix}/workgroup-name`);
     const busArn = param(`${EventsStack.parameterPrefix(envName)}/bus-arn`);
     const busName = param(`${EventsStack.parameterPrefix(envName)}/bus-name`);
+    const tableName = param(`${DataStack.parameterPrefix(envName)}/table-name`);
+    const tableArn = param(`${DataStack.parameterPrefix(envName)}/table-arn`);
     const resultsArn = `arn:aws:s3:::${resultsBucketName}`;
     // config 決定啟用哪些來源；未啟用的來源在這個環境完全沒有資源（排程、權限、規則、表）。
     // Config decides the enabled sources; disabled ones get no resources at all here.
@@ -227,6 +232,12 @@ export class ProcurementStack extends Stack {
         WORKGROUP: workgroupName,
         ENV_NAME: envName,
         ENABLED_SOURCES: enabled.join(','),
+        // A3（D6／D7）：老化 / Green-lot aging.
+        TABLE_NAME: tableName,
+        EVENT_BUS_NAME: busName,
+        AGING_THRESHOLD_MONTHS: String(props.procurement.agingThresholdMonths),
+        // Dev 才接受 `now`（M5）/ Dev-only `now` test hook.
+        ALLOW_TEST_HOOKS: props.procurement.allowTestHooks ? 'true' : 'false',
         POWERTOOLS_SERVICE_NAME: 'procurement-analytics',
       },
     });
@@ -248,8 +259,54 @@ export class ProcurementStack extends Stack {
         conditions: { StringLike: { 's3:prefix': sources.map((s) => `curated/${s.curatedTable}/*`) } },
       }),
       new iam.PolicyStatement({ sid: 'ReadCurated', actions: ['s3:GetObject'], resources: curObjs }),
-      // 只有這一個鍵（D1）；A1 只寫，A3 比對前一份時才加讀取 / This one key only; read is added in A3.
-      new iam.PolicyStatement({ sid: 'WriteServing', actions: ['s3:PutObject'], resources: [`${bucketArn}/${SERVING_KEY}`] }),
+      // 只有這一個鍵（D1）；A3 寫入前先讀前一份比對（D7）/ This one key only; A3 reads the previous file first.
+      new iam.PolicyStatement({ sid: 'ServingReadWrite', actions: ['s3:GetObject', 's3:PutObject'], resources: [`${bucketArn}/${SERVING_KEY}`] }),
+      // 前一份不存在時要回 404（不是 403），才能分辨「第一次」與權限錯誤（同 A2 的 API 函數）
+      // Lets a missing previous file come back as 404 rather than 403 (as for the A2 API functions).
+      new iam.PolicyStatement({
+        sid: 'ListServingKey',
+        actions: ['s3:ListBucket'],
+        resources: [bucketArn],
+        conditions: { StringEquals: { 's3:prefix': SERVING_KEY } },
+      }),
+      // A3：批次 → 貨運邊（同 P2c F8）。LeadingKeys 只限制分割鍵 → 另外要求 Select＋欄位白名單；
+      // `ForAllValues` 對空集合為 true → Select 條件不可省略。
+      // Lot → shipment edges; Select is mandatory because ForAllValues is true for an empty set.
+      new iam.PolicyStatement({
+        sid: 'QueryLotEdges',
+        actions: ['dynamodb:Query'],
+        resources: [tableArn],
+        conditions: {
+          'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['LOT#*'] },
+          StringEquals: { 'dynamodb:Select': 'SPECIFIC_ATTRIBUTES' },
+          'ForAllValues:StringEquals': { 'dynamodb:Attributes': [...EDGE_ATTRIBUTES] },
+        },
+      }),
+      // A3：貨運 META 只讀 ata／status／synthetic → 讀不到訂艙號、貨櫃號。用 Query 而不是 GetItem（GetItem 沒有 Select 參數）。
+      // Shipment META: ata/status/synthetic only, so booking references and container numbers stay unreadable.
+      new iam.PolicyStatement({
+        sid: 'QueryShipmentMeta',
+        actions: ['dynamodb:Query'],
+        resources: [tableArn],
+        conditions: {
+          'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['SHIP#*'] },
+          StringEquals: { 'dynamodb:Select': 'SPECIFIC_ATTRIBUTES' },
+          'ForAllValues:StringEquals': { 'dynamodb:Attributes': [...META_ATTRIBUTES] },
+        },
+      }),
+      new iam.PolicyStatement({ sid: 'DenyScan', effect: iam.Effect.DENY, actions: ['dynamodb:Scan'], resources: [tableArn, `${tableArn}/index/*`] }),
+      new iam.PolicyStatement({
+        sid: 'KmsViaDynamoDb',
+        actions: ['kms:Decrypt'],
+        resources: [keyArn],
+        conditions: { StringEquals: { 'kms:ViaService': `dynamodb.${this.region}.amazonaws.com` } },
+      }),
+      new iam.PolicyStatement({
+        sid: 'PublishAging',
+        actions: ['events:PutEvents'],
+        resources: [busArn],
+        conditions: { StringEquals: { 'events:source': PROCUREMENT_EVENT_SOURCE } },
+      }),
       new iam.PolicyStatement({ sid: 'BucketLocation', actions: ['s3:GetBucketLocation'], resources: [bucketArn, resultsArn] }),
       new iam.PolicyStatement({ sid: 'ListResults', actions: ['s3:ListBucket', 's3:ListBucketMultipartUploads'], resources: [resultsArn] }),
       new iam.PolicyStatement({
@@ -368,12 +425,13 @@ export class ProcurementStack extends Stack {
     const bus = events.EventBus.fromEventBusArn(this, 'Bus', busArn);
     const opsTopic = sns.Topic.fromTopicArn(this, 'OpsTopic', param(`${OpsStack.parameterPrefix(envName)}/alerts-topic-arn`));
     const field = (p: string) => events.EventField.fromPath(p);
-    const notify = (cid: string, name: string, detailType: string, text: string) => {
+    const notify = (cid: string, name: string, detailType: string, text: string, source = DATA_EVENT_SOURCE, phase = 'P2e') => {
       const rule = new events.Rule(this, cid, {
         eventBus: bus,
         ruleName: name,
-        description: `${detailType} (procurement data) → ops alerts topic (P2e)`,
-        eventPattern: { source: [DATA_EVENT_SOURCE], detailType: [detailType] },
+        // P2e 兩條規則的說明保持原文（不產生無關的 diff）/ Keep the P2e rule descriptions unchanged.
+        description: source === DATA_EVENT_SOURCE ? `${detailType} (procurement data) → ops alerts topic (P2e)` : `${detailType} (${source}) → ops alerts topic (${phase})`,
+        eventPattern: { source: [source], detailType: [detailType] },
         targets: [new targets.SnsTopic(opsTopic, { message: events.RuleTargetInput.fromText(text), deadLetterQueue: dlq, retryAttempts: 3, maxEventAge: Duration.hours(2) })],
       });
       // 主題 ARN 來自 SSM（token）→ CDK 無法比對環境；同帳號同區域（ops stack 的主題）/ Same account and region (SSM token).
@@ -396,6 +454,19 @@ export class ProcurementStack extends Stack {
       'DataStale',
       `[BrewLine ${envName}] Data stale: ${field('$.detail.table')} (source ${field('$.detail.source')}) last observation ` +
         `${field('$.detail.last_observation')}, threshold ${field('$.detail.threshold')} at ${field('$.detail.occurred_at')}`,
+    );
+
+    // A3（D7）：剛跨過老化門檻的批次，每批一封（正常運作時不會發生：每 28 天一櫃）
+    // A3: one message per lot on the day it crosses the aging threshold (not expected while boxes arrive every 28 days).
+    notify(
+      'GreenLotAgingRule',
+      `brewline-${envName}-green-lot-aging`,
+      'GreenLotAging',
+      `[BrewLine ${envName}] Green lot aging (estimated from the latest arrival): ${field('$.detail.lot_id')} last arrival ` +
+        `${field('$.detail.last_arrival_date')}, ${field('$.detail.months_in_stock')} months > threshold ${field('$.detail.threshold_months')}, ` +
+        `synthetic=${field('$.detail.synthetic')} at ${field('$.detail.occurred_at')}`,
+      PROCUREMENT_EVENT_SOURCE,
+      'P2f',
     );
 
     // --- 7) 告警（每環境第 13 個）/ Alarm (13th per environment) ---
