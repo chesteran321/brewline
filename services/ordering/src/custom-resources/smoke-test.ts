@@ -271,6 +271,50 @@ export async function runChecks(cfg: Config, tokens: Record<Role, Tokens>, roast
   if (orders.orderId && orders.simOrderId) checks.push(...(await adminChecks(cfg, tokens, orders.orderId, orders.simOrderId, roaster)));
   else checks.push({ name: 'admin checks need both smoke orders', ok: false, detail: 'missing order ids' });
   checks.push(...(await shipmentChecks(cfg, tokens, roaster)));
+  checks.push(...(await procurementChecks(cfg, tokens, roaster)));
+  return checks;
+}
+
+/**
+ * P2f A2 採購 staff API：只測授權與輸入驗證（不依賴 dashboard.json 是否已產生，重建環境也能過）。
+ * staff 的 GET 接受 200 或 503：兩者都代表函數有執行而且讀得到（或確定沒有）檔案；權限錯誤會是 500。
+ * P2f staff procurement API: authorization and input checks only, independent of whether the dashboard exists.
+ * Staff GET accepts 200 or 503 (both prove the function ran with working permissions; an IAM error would be 500).
+ */
+export async function procurementChecks(cfg: Config, tokens: Record<Role, Tokens>, roaster: Tokens): Promise<Check[]> {
+  const checks: Check[] = [];
+  const expect = (name: string, ok: boolean, detail: string) => checks.push({ name, ok, detail });
+  const dash = '/admin/procurement/dashboard';
+  const cost = '/admin/procurement/landed-cost';
+  const post = (body: unknown, token?: string) => call(cfg, cost, token, { body });
+
+  let r = await call(cfg, dash);
+  expect('procurement: no token GET dashboard → 401', r.status === 401, `got ${r.status}`);
+  r = await call(cfg, dash, tokens.cafe.access);
+  expect('procurement: cafe GET dashboard → 403', r.status === 403, `got ${r.status}`);
+  r = await call(cfg, dash, roaster.access);
+  expect('procurement: roaster GET dashboard → 403 (admin only)', r.status === 403, `got ${r.status}`);
+  r = await call(cfg, dash, tokens.staff.access);
+  expect(
+    'procurement: staff GET dashboard → 200 (schema 1) or 503 data_unavailable',
+    (r.status === 200 && r.body?.schema === 1) || (r.status === 503 && r.body?.error?.code === 'data_unavailable'),
+    `got ${r.status}`,
+  );
+
+  const valid = { fob: { usd_per_lb: '3.00' }, freight_usd_per_kg: '1.20', import_duty_rate: '0.10', usd_twd_rate: '31.5' };
+  r = await post(valid);
+  expect('procurement: no token POST landed-cost → 401', r.status === 401, `got ${r.status}`);
+  r = await post(valid, tokens.cafe.access);
+  expect('procurement: cafe POST landed-cost → 403', r.status === 403, `got ${r.status}`);
+  // 全部明確給值 → 不讀 dashboard → 結果固定（規格 §3.3）/ All explicit → no dashboard read → fixed result.
+  r = await post(valid, tokens.staff.access);
+  expect('procurement: staff POST landed-cost (spec §3.3) → 200 271.44', r.status === 200 && r.body?.landed_cost_twd_per_kg === '271.44', `got ${r.status} ${r.body?.landed_cost_twd_per_kg}`);
+  r = await post({ fob: valid.fob, import_duty_rate: '0.10' }, tokens.staff.access);
+  expect('procurement: missing freight → 400', r.status === 400 && r.body?.error?.code === 'invalid_request', `got ${r.status}`);
+  r = await post({ ...valid, freight_usd_per_kg: 1.2 }, tokens.staff.access);
+  expect('procurement: number instead of decimal string → 400', r.status === 400, `got ${r.status}`);
+  r = await post({ ...valid, import_duty_rate: '1.5' }, tokens.staff.access);
+  expect('procurement: duty out of range → 400', r.status === 400 && r.body?.error?.code === 'out_of_range', `got ${r.status}`);
   return checks;
 }
 

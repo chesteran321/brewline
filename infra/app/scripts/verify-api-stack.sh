@@ -46,7 +46,7 @@ aws sts get-caller-identity --query Arn --output text
 # --- 路由與授權 / Routes and authorization ---
 routes=$(aws apigatewayv2 get-routes --api-id "$api_id" --region "$region" --output json)
 check "Routes" "$(jq -c '[.Items[].RouteKey] | sort' <<<"$routes")" \
-  '["DELETE /replenishments/{id}","GET /admin/orders","GET /admin/products/{id}/stock","GET /admin/shipments","GET /admin/shipments/{id}","GET /admin/tenants/{tenantId}/orders/{orderId}","GET /admin/trace","GET /orders","GET /orders/{id}","GET /products","GET /products/{id}","GET /replenishments","GET /tenant/contact","PATCH /admin/roasts/{id}","PATCH /admin/tenants/{tenantId}/orders/{orderId}","POST /admin/products/{id}/restock","POST /admin/roasts","POST /admin/roasts/{id}/recall","POST /admin/shipments","POST /orders","POST /replenishments","PUT /tenant/contact"]'
+  '["DELETE /replenishments/{id}","GET /admin/orders","GET /admin/procurement/dashboard","GET /admin/products/{id}/stock","GET /admin/shipments","GET /admin/shipments/{id}","GET /admin/tenants/{tenantId}/orders/{orderId}","GET /admin/trace","GET /orders","GET /orders/{id}","GET /products","GET /products/{id}","GET /replenishments","GET /tenant/contact","PATCH /admin/roasts/{id}","PATCH /admin/tenants/{tenantId}/orders/{orderId}","POST /admin/procurement/landed-cost","POST /admin/products/{id}/restock","POST /admin/roasts","POST /admin/roasts/{id}/recall","POST /admin/shipments","POST /orders","POST /replenishments","PUT /tenant/contact"]'
 check "Routes without JWT" "$(jq -r '[.Items[] | select(.AuthorizationType != "JWT")] | length' <<<"$routes")" "0"
 check "Routes without a scope" "$(jq -r '[.Items[] | select((.AuthorizationScopes // []) | length == 0)] | length' <<<"$routes")" "0"
 scope_of() { jq -c --arg k "$1" '.Items[] | select(.RouteKey == $k) | .AuthorizationScopes' <<<"$routes"; }
@@ -91,14 +91,17 @@ check "Stage throttle burst" "$(jq -r '.DefaultRouteSettings.ThrottlingBurstLimi
 check "POST /orders route throttle rate"  "$(jq -r '.RouteSettings["POST /orders"].ThrottlingRateLimit // 0 | floor' <<<"$stage")" "$want_order_rate"
 check "POST /orders route throttle burst" "$(jq -r '.RouteSettings["POST /orders"].ThrottlingBurstLimit // 0 | floor' <<<"$stage")" "$want_order_burst"
 check "Stage access logs"    "$(jq -r '.AccessLogSettings.DestinationArn // "none" | test("^arn:aws:logs:")' <<<"$stage")" "true"
+# P2f A2：採購只有 staff / Procurement is staff-only.
+check "GET procurement dashboard scope (admin only)"  "$(scope_of 'GET /admin/procurement/dashboard')" '["brewline/admin"]'
+check "POST landed-cost scope (admin only)"           "$(scope_of 'POST /admin/procurement/landed-cost')" '["brewline/admin"]'
 check "No CORS configured"   "$(aws apigatewayv2 get-api --api-id "$api_id" --region "$region" --query 'CorsConfiguration' --output text)" "None"
 
 # --- Lambda ---
 IFS=',' read -r -a fns <<<"$(out FunctionNames)"
-check "API function count" "${#fns[@]}" "22"
+check "API function count" "${#fns[@]}" "24"
 for fn in "${fns[@]}"; do
   cfg=$(aws lambda get-function-configuration --function-name "$fn" --region "$region" --output json)
-  short=${fn#brewline-${env_name}-ordering-}
+  short=${fn#brewline-${env_name}-ordering-}; short=${short#brewline-${env_name}-}
   check "$short runtime"      "$(jq -r '.Runtime' <<<"$cfg")" "nodejs24.x"
   check "$short architecture" "$(jq -c '.Architectures' <<<"$cfg")" '["arm64"]'
   check "$short tracing"      "$(jq -r '.TracingConfig.Mode' <<<"$cfg")" "Active"
@@ -236,6 +239,23 @@ ship_sim "create-shipment Put TENANT#"             implicitDeny dynamodb:PutItem
 ship_sim "create-shipment Delete SHIP#"            implicitDeny dynamodb:DeleteItem "SHIP#sh_x"
 ship_sim "create-shipment Update SHIP#"            implicitDeny dynamodb:UpdateItem "SHIP#sh_x"
 ship_sim "create-shipment Scan"                    explicitDeny dynamodb:Scan       "SHIP#sh_x"
+
+# --- 採購 staff API 的 IAM（P2f A2）/ Procurement staff API IAM ---
+check "GET procurement dashboard without token"     "$(http_status GET /admin/procurement/dashboard)" "401"
+check "GET procurement dashboard with forged admin JWT" "$(http_status GET /admin/procurement/dashboard "Bearer ${forged}")" "401"
+check "POST landed-cost without token"              "$(http_status POST /admin/procurement/landed-cost)" "401"
+lake_arn=$(aws ssm get-parameter --name "/brewline/${env_name}/lake/bucket-arn" --region "$region" --query Parameter.Value --output text)
+serving="${lake_arn}/analytics/serving/procurement/dashboard.json"
+for pfn in dashboard landed-cost; do
+  prole=$(aws lambda get-function-configuration --function-name "brewline-${env_name}-procurement-${pfn}" --region "$region" --query Role --output text)
+  psim() { aws iam simulate-principal-policy --policy-source-arn "$prole" --action-names "$1" --resource-arns "$2" \
+             --query 'EvaluationResults[0].EvalDecision' --output text 2>&1 | head -c 120; }
+  check "procurement-${pfn} GetObject dashboard.json"        "$(psim s3:GetObject "$serving")" "allowed"
+  check "procurement-${pfn} GetObject curated/ (neg)"        "$(psim s3:GetObject "${lake_arn}/curated/fx_usd_twd_daily/snapshot=2026-12-15/x")" "implicitDeny"
+  check "procurement-${pfn} GetObject other serving (neg)"   "$(psim s3:GetObject "${lake_arn}/analytics/serving/procurement/other.json")" "implicitDeny"
+  check "procurement-${pfn} PutObject dashboard.json (neg)"  "$(psim s3:PutObject "$serving")" "implicitDeny"
+  check "procurement-${pfn} DynamoDB GetItem (neg)"          "$(psim dynamodb:GetItem "$table_arn")" "implicitDeny"
+done
 
 # --- 反向：唯讀角色讀不到資料內容（表層 CMK）/ Negative: read-only role cannot read item contents (CMK) ---
 table=$(aws ssm get-parameter --name "/brewline/${env_name}/data/table-name" --region "$region" --query Parameter.Value --output text)

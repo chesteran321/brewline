@@ -46,7 +46,7 @@ describe.each(['dev', 'prod'] as const)('ApiStack (%s)', (envName) => {
   const { app, stack, template } = buildApp(envName);
   const cfg = ENVIRONMENTS[envName];
 
-  test('HTTP API with twenty-two routes, all JWT + scope', () => {
+  test('HTTP API with twenty-four routes, all JWT + scope', () => {
     template.resourceCountIs('AWS::ApiGatewayV2::Api', 1);
     const routes = Object.fromEntries(resources(template, 'AWS::ApiGatewayV2::Route').map(([, r]) => [r.Properties.RouteKey, r.Properties]));
     expect(Object.keys(routes).sort()).toEqual([
@@ -56,7 +56,12 @@ describe.each(['dev', 'prod'] as const)('ApiStack (%s)', (envName) => {
       'POST /orders', 'POST /replenishments', 'PUT /tenant/contact',
       'POST /admin/roasts', 'PATCH /admin/roasts/{id}', 'POST /admin/roasts/{id}/recall', 'POST /admin/products/{id}/restock', 'GET /admin/trace',
       'POST /admin/shipments', 'GET /admin/shipments', 'GET /admin/shipments/{id}',
+      'GET /admin/procurement/dashboard', 'POST /admin/procurement/landed-cost',
     ].sort());
+    // P2f A2：採購只有 staff（烘焙廠沒有 admin → 403）/ Procurement is staff-only.
+    for (const k of ['GET /admin/procurement/dashboard', 'POST /admin/procurement/landed-cost']) {
+      expect(routes[k]).toMatchObject({ AuthorizationType: 'JWT', AuthorizationScopes: ['brewline/admin'] });
+    }
     // P2b-1：訂艙由烘焙廠建立；查詢 staff 或烘焙廠 / Bookings by the roastery; reads by staff or roastery.
     expect(routes['POST /admin/shipments']).toMatchObject({ AuthorizationType: 'JWT', AuthorizationScopes: ['brewline/roastery'] });
     for (const k of ['GET /admin/shipments', 'GET /admin/shipments/{id}']) {
@@ -419,7 +424,7 @@ describe.each(['dev', 'prod'] as const)('ApiStack (%s)', (envName) => {
       expect(JSON.stringify(s.Properties.SimulatorClientId)).toContain('simulatorclientid');
       expect(s.DependsOn).toEqual(expect.arrayContaining(['CatalogSeed']));
       expect(s.DependsOn!.some((d) => d.startsWith('DefaultStage'))).toBe(true);
-      expect(s.DependsOn!.filter((d) => /^HttpApi(GET|POST|PUT|PATCH|DELETE)/.test(d) && !d.includes('Integration'))).toHaveLength(22);
+      expect(s.DependsOn!.filter((d) => /^HttpApi(GET|POST|PUT|PATCH|DELETE)/.test(d) && !d.includes('Integration'))).toHaveLength(24);
       // 只能管理這個 pool 的使用者 / User management limited to this pool.
       const st = statementsFor(template, `brewline-${envName}-ordering-smoke-a1`);
       const cognito = st.find((x) => x.Sid === 'ManageThrowawayUsers');
@@ -449,11 +454,30 @@ describe.each(['dev', 'prod'] as const)('ApiStack (%s)', (envName) => {
   test('all first-party Lambdas follow the standard; provider framework functions are explicitly exempt', () => {
     const fns = resources(template, 'AWS::Lambda::Function');
     const ours = fns.filter(([, r]) => String(r.Properties.FunctionName ?? '').startsWith(`brewline-${envName}-`));
-    expect(ours).toHaveLength(25 + (cfg.api.smokeTest ? 1 : 0) + (cfg.api.orderTests ? 1 : 0));
+    expect(ours).toHaveLength(27 + (cfg.api.smokeTest ? 1 : 0) + (cfg.api.orderTests ? 1 : 0));
     for (const [, r] of ours) {
       expect(r.Properties).toMatchObject({ Runtime: 'nodejs24.x', Architectures: ['arm64'], TracingConfig: { Mode: 'Active' } });
     }
     expect(fns.length - ours.length).toBe(cfg.api.smokeTest ? 2 : 1); // provider framework
+  });
+
+  test('procurement staff API (P2f A2): read only dashboard.json — no DynamoDB, no writes, KMS via S3 on the lake', () => {
+    for (const name of ['dashboard', 'landed-cost']) {
+      template.hasResourceProperties('AWS::Lambda::Function', {
+        FunctionName: `brewline-${envName}-procurement-${name}`,
+        Environment: { Variables: Match.objectLike({ LAKE_BUCKET: Match.anyValue() }) },
+      });
+      const st = statementsFor(template, `brewline-${envName}-procurement-${name}`);
+      const actions = st.flatMap((x) => ([] as string[]).concat(x.Action as string | string[]));
+      expect(actions.filter((a) => !a.startsWith('logs:') && !a.startsWith('xray:')).sort()).toEqual(['kms:Decrypt', 's3:GetObject', 's3:ListBucket']);
+      const read = st.find((x) => x.Sid === 'ReadDashboard')!;
+      expect(JSON.stringify(read.Resource)).toContain('/analytics/serving/procurement/dashboard.json');
+      expect(JSON.stringify(read.Resource)).not.toContain('*');
+      expect(st.find((x) => x.Sid === 'ListDashboardKey')!.Condition).toEqual({ StringEquals: { 's3:prefix': 'analytics/serving/procurement/dashboard.json' } });
+      const kms = st.find((x) => x.Sid === 'KmsViaS3')!;
+      expect(kms.Condition!.StringEquals!['kms:ViaService']).toBe('s3.ap-east-2.amazonaws.com');
+      expect(JSON.stringify(kms.Condition)).toContain('lakebucketarn'); // 加密內容＝lake bucket ARN（SSM）/ context = lake bucket ARN
+    }
   });
 
   test('API endpoint published to SSM for the simulator (ADR-030)', () => {
