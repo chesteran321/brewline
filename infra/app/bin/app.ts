@@ -197,6 +197,9 @@ lakeStack.addStackDependency(dataStack, 'CMK ARN for SSE-KMS (SSM)');
 lakeStack.addStackDependency(opsStack, 'DLQ alarm publishes to the ops topic (SSM)');
 lakeStack.addStackDependency(eventsStack, 'order-events rule on the brewline-<env> bus (SSM bus name, P2a-2)');
 Tags.of(lakeStack).add('module', 'data-lake', { priority: 200 });
+// P2f A2（規格 D3）：採購 staff API（api stack）讀 lake 的 dashboard.json → lake 先部署；lake 只依賴 data／ops／events，不會循環。
+// The procurement staff API reads dashboard.json from the lake bucket, so the lake deploys first (no cycle).
+apiStack.addStackDependency(lakeStack, 'procurement staff API reads analytics/serving/procurement/dashboard.json (SSM lake bucket, P2f)');
 // P2b-2：模擬器把位置檔寫進 lake（SSM bucket 名稱／ARN）→ lake 要先部署 / The simulator writes position files to the lake.
 simulatorStack.addStackDependency(lakeStack, 'writes raw/positions/source=sim/ to the lake bucket (SSM, P2b-2)');
 

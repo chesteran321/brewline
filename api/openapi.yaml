@@ -596,6 +596,51 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /admin/procurement/dashboard:
+    get:
+      operationId: getProcurementDashboard
+      summary: 採購儀表板（預先計算，P2f）/ Pre-computed procurement dashboard
+      description: |
+        每日台北 18:10 由 `procurement-analytics` 產生（ADR-032 D10）；查詢時不跑 Athena。數值為十進位字串。
+        來源未啟用的區塊（例：Prod 在 IMF 書面確認前的咖啡價格）回 `status: source_not_enabled`、不帶資料。
+        Generated daily; no Athena on the request path. Values are decimal strings.
+      security:
+        - cognito: [brewline/admin]
+      responses:
+        '200':
+          description: OK
+          content: { application/json: { schema: { $ref: '#/components/schemas/ProcurementDashboard' } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503':
+          description: 儀表板尚未產生（`data_unavailable`）/ Not generated yet
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+  /admin/procurement/landed-cost:
+    post:
+      operationId: estimateLandedCost
+      summary: 到岸成本試算（PRC-F-004）/ Landed-cost estimate
+      description: |
+        `(FOB×2.20462 + 海運費 + 保險率×FOB) × (1 + 關稅率) × 匯率`，定點十進位運算；結果 2 位、明細 4 位（四捨五入）。
+        不含營業稅等其他稅費。海運費與關稅率必填；匯率預設央行最新收盤、保險預設 0.003、FOB 可取 IMF 最新月份＋溢價。
+        Fixed-point decimal maths; excludes VAT and other charges.
+      security:
+        - cognito: [brewline/admin]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/LandedCostRequest' } } }
+      responses:
+        '200':
+          description: OK
+          content: { application/json: { schema: { $ref: '#/components/schemas/LandedCostResponse' } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422':
+          description: 咖啡價格來源未啟用或沒有資料，需要提供 `fob.usd_per_lb`（`fob_required`）/ FOB must be given
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '503':
+          description: 需要預設值但儀表板尚未產生（`data_unavailable`）/ Defaults needed but no dashboard yet
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
 components:
   securitySchemes:
     cognito:
@@ -901,6 +946,77 @@ components:
         emptyIndicatorCode: { type: string, enum: [LADEN] }
         eventLocation: { type: object, properties: { UNLocationCode: { type: string } } }
         documentReferences: { type: array, items: { type: object, properties: { documentReferenceType: { type: string, enum: [BKG] }, documentReferenceValue: { type: string } } } }
+    Decimal:
+      type: string
+      pattern: '^\d{1,6}(\.\d{1,8})?$'
+      description: 十進位字串（不接受 JSON number）/ Decimal string; JSON numbers are rejected
+    ProcurementDashboard:
+      type: object
+      required: [schema, generated_at, env, fx, coffee_price, weather_anomaly, sources]
+      properties:
+        schema: { type: integer, enum: [1] }
+        generated_at: { type: string, format: date-time }
+        env: { type: string, enum: [dev, prod] }
+        fx:
+          type: object
+          properties:
+            status: { type: string, enum: [ok, no_data] }
+            latest: { type: object, properties: { obs_date: { type: string, format: date }, ntd_per_usd: { type: string } } }
+            daily: { type: array, description: '最近 365 天 [日期, 收盤] / last 365 days', items: { type: array, items: { type: string } } }
+            ma30: { type: array, description: 30 個營業日移動平均 / 30-business-day moving average, items: { type: array, items: { type: string } } }
+            attribution: { type: string }
+        coffee_price:
+          type: object
+          properties:
+            status: { type: string, enum: [ok, source_not_enabled, no_data] }
+            unit: { type: string, enum: [US cents per pound] }
+            series: { type: object, description: arabica（PCOFFOTM）、robusta（PCOFFROB）；status ≠ ok 時沒有 / absent unless ok }
+            attribution: { type: string }
+        weather_anomaly:
+          type: object
+          properties:
+            status: { type: string, enum: [ok, source_not_enabled, baseline_missing] }
+            baseline: { type: string }
+            attribution: { type: string }
+        sources: { type: object, description: 各來源使用的快照日期 / snapshot date per source }
+    LandedCostRequest:
+      type: object
+      additionalProperties: false
+      required: [fob, freight_usd_per_kg, import_duty_rate]
+      properties:
+        fob:
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [series]
+              properties:
+                series: { type: string, enum: [arabica, robusta] }
+                premium_usd_per_lb: { $ref: '#/components/schemas/Decimal', description: '0–20，預設 0' }
+            - type: object
+              additionalProperties: false
+              required: [usd_per_lb]
+              properties:
+                usd_per_lb: { $ref: '#/components/schemas/Decimal', description: '> 0、≤ 100' }
+        freight_usd_per_kg: { $ref: '#/components/schemas/Decimal', description: 0–20 }
+        import_duty_rate: { $ref: '#/components/schemas/Decimal', description: '0–1（使用者自行查詢稅則）' }
+        insurance_rate: { $ref: '#/components/schemas/Decimal', description: '0–0.05，預設 0.003' }
+        usd_twd_rate: { $ref: '#/components/schemas/Decimal', description: '20–50，預設央行最新收盤' }
+    LandedCostResponse:
+      type: object
+      properties:
+        landed_cost_twd_per_kg: { type: string, description: 2 位小數 / two places }
+        breakdown:
+          type: object
+          properties:
+            fob_usd_per_kg: { type: string }
+            freight_usd_per_kg: { type: string }
+            insurance_usd_per_kg: { type: string }
+            cif_usd_per_kg: { type: string }
+            import_duty_usd_per_kg: { type: string }
+            total_usd_per_kg: { type: string }
+        inputs: { type: object, description: 每個輸入的值與來源（user、default、cbc_fx <日期>、imf_pcps <序列> <月份>）/ value and source per input }
+        notes: { type: array, items: { type: string } }
+        attributions: { type: array, items: { type: string } }
     Error:
       type: object
       properties:

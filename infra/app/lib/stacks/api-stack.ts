@@ -23,6 +23,8 @@ import { EventsStack } from './events-stack';
 import { notifyAlarms } from './ops-stack';
 import { AuthStack } from './auth-stack';
 import { DataStack } from './data-stack';
+import { LakeStack } from './lake-stack';
+import { SERVING_KEY } from '../../../../services/procurement/src/dashboard/model';
 
 export interface ApiStackProps extends StackProps {
   readonly envName: EnvName;
@@ -327,6 +329,42 @@ export class ApiStack extends Stack {
         new iam.PolicyStatement({ sid: 'BatchGetShipments', actions: ['dynamodb:BatchGetItem'], resources: [tableArn], conditions: shipKeys }),
       ]);
 
+    // --- 3f) 採購 staff API（P2f A2，規格 D3／D4）/ Procurement staff API ---
+    // 只讀預先計算的 dashboard.json（ADR-032 D10：查詢時不跑 Athena）；沒有 DynamoDB、沒有任何寫入。
+    // Reads only the pre-computed dashboard.json (no Athena on the request path); no DynamoDB, no writes.
+    const lakePrefix = LakeStack.parameterPrefix(envName);
+    const lakeBucketName = param(`${lakePrefix}/bucket-name`);
+    const lakeBucketArn = param(`${lakePrefix}/bucket-arn`);
+    const procFn = (fid: string, name: string, description: string) => {
+      const f = new BrewlineFunction(this, fid, {
+        envName,
+        lambda: props.lambda,
+        module: 'procurement',
+        name,
+        entry: `procurement/src/handlers/${name}-api.ts`,
+        description,
+        reservedConcurrency: props.lambda.reservedConcurrency.api,
+        environment: { LAKE_BUCKET: lakeBucketName, POWERTOOLS_SERVICE_NAME: `procurement-${name}`, POWERTOOLS_TRACER_CAPTURE_RESPONSE: 'false' },
+      });
+      // 只有這一個鍵；沒有 ListBucket → 檔案不存在時 S3 回 403 而不是 404，所以給一個只限這個鍵的 ListBucket。
+      // This one key only. Without ListBucket a missing key is a 403, not a 404 → ListBucket scoped to the key.
+      f.role.addToPolicy(new iam.PolicyStatement({ sid: 'ReadDashboard', actions: ['s3:GetObject'], resources: [`${lakeBucketArn}/${SERVING_KEY}`] }));
+      f.role.addToPolicy(
+        new iam.PolicyStatement({ sid: 'ListDashboardKey', actions: ['s3:ListBucket'], resources: [lakeBucketArn], conditions: { StringEquals: { 's3:prefix': SERVING_KEY } } }),
+      );
+      f.role.addToPolicy(
+        new iam.PolicyStatement({
+          sid: 'KmsViaS3',
+          actions: ['kms:Decrypt'],
+          resources: [keyArn],
+          conditions: { StringEquals: { 'kms:ViaService': `s3.${this.region}.amazonaws.com`, 'kms:EncryptionContext:aws:s3:arn': lakeBucketArn } },
+        }),
+      );
+      return f;
+    };
+    const procurementDashboard = procFn('ProcurementDashboard', 'dashboard', 'GET /admin/procurement/dashboard: pre-computed procurement dashboard (staff)');
+    const landedCost = procFn('LandedCost', 'landed-cost', 'POST /admin/procurement/landed-cost: landed-cost estimate, fixed-point (staff)');
+
     // --- 4) HTTP API ---
     this.httpApi = new apigwv2.HttpApi(this, 'HttpApi', {
       apiName: `brewline-${envName}-api`,
@@ -400,6 +438,9 @@ export class ApiStack extends Stack {
       [apigwv2.HttpMethod.POST, '/admin/shipments', createShipment, SCOPES.roastery],
       [apigwv2.HttpMethod.GET, '/admin/shipments', listShipments, staffOrRoastery],
       [apigwv2.HttpMethod.GET, '/admin/shipments/{id}', getShipment, staffOrRoastery],
+      // P2f A2：採購是內部判斷 → 只有 staff（烘焙廠不行）/ Procurement is an internal decision: staff only.
+      [apigwv2.HttpMethod.GET, '/admin/procurement/dashboard', procurementDashboard, SCOPES.admin],
+      [apigwv2.HttpMethod.POST, '/admin/procurement/landed-cost', landedCost, SCOPES.admin],
     ];
     const routeConstructs: Construct[] = [];
     for (const [method, routePath, f, scope] of routes) {
@@ -664,7 +705,8 @@ export class ApiStack extends Stack {
     new CfnOutput(this, 'FunctionNames', {
       value: [listProducts, getProduct, getStock, createOrder, listOrders, getOrder, getContact, putContact,
         replenishment.createFn, replenishment.listFn, replenishment.deleteFn, adminList, adminGet, adminUpdate,
-        createRoast, updateRoast, recallRoast, restock, trace, createShipment, getShipment, listShipments]
+        createRoast, updateRoast, recallRoast, restock, trace, createShipment, getShipment, listShipments,
+        procurementDashboard, landedCost]
         .map((f) => f.function.functionName)
         .join(','),
     });
