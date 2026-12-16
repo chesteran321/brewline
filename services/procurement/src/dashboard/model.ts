@@ -68,6 +68,35 @@ export interface WeatherBlock {
   readonly attribution: string;
 }
 
+/**
+ * 生豆老化（P2f A3，D6／D7）。「入庫」是**推定**：每個批次最後一筆已抵達貨運的 `ata`（同 P2c G1）；沒有公斤數、沒有入庫紀錄。
+ * Green-lot aging. "Intake" is estimated as the ata of the lot's latest arrived shipment; there is no stock ledger.
+ *
+ * - `ok`：有抵達紀錄 → `last_arrival_date`（台北日期）、`months_in_stock`（整月差）、`aging`（> 門檻）。
+ * - `no_arrival_yet`：有海運航線但還沒有抵達的貨運。
+ * - `no_intake_record`：沒有海運航線（國產批次 L-2026-008）。
+ * 每一筆都有 `aging`（後兩種一律 false），讀的人不必判斷狀態。/ Every entry carries `aging` (false unless `ok`).
+ */
+export const INTAKE_BASIS = 'estimated: ata of the latest arrived shipment';
+
+export type GreenLot =
+  | {
+      readonly lot_id: string;
+      readonly status: 'ok';
+      readonly last_arrival_date: string;
+      readonly months_in_stock: number;
+      readonly aging: boolean;
+      readonly synthetic: boolean;
+    }
+  | { readonly lot_id: string; readonly status: 'no_arrival_yet' | 'no_intake_record'; readonly aging: false };
+
+export interface GreenAgingBlock {
+  readonly status: 'ok';
+  readonly threshold_months: number;
+  readonly intake_basis: typeof INTAKE_BASIS;
+  readonly lots: readonly GreenLot[];
+}
+
 export interface Dashboard {
   readonly schema: typeof DASHBOARD_SCHEMA;
   readonly generated_at: string;
@@ -75,6 +104,8 @@ export interface Dashboard {
   readonly fx: FxBlock;
   readonly coffee_price: CoffeeBlock;
   readonly weather_anomaly: WeatherBlock;
+  /** A3 起才有；A1／A2 產生的檔案沒有這個區塊 / Present from A3 on; older files lack it. */
+  readonly green_aging?: GreenAgingBlock;
   /** 各來源用的最新快照日期；沒有啟用或沒有快照 → null / Latest snapshot per source, or null. */
   readonly sources: { readonly fx_snapshot: string | null; readonly coffee_snapshot: string | null; readonly weather_snapshot: string | null };
 }

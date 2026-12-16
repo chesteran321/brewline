@@ -127,9 +127,11 @@ tgt=$(aws events list-targets-by-rule --rule "brewline-${env_name}-procurement-r
 check "Raw rule target = state machine" "$(jq -r '.Targets[0].Arn' <<<"$tgt")" "$sm_arn"
 check "Raw rule target input" "$(jq -r '.Targets[0].InputTransformer.InputTemplate' <<<"$tgt")" '{"key":<detail-object-key>}'
 check "Raw rule DLQ" "$(jq -r '.Targets[0].DeadLetterConfig.Arn // "none"' <<<"$tgt")" "$dlq_arn"
-for r in data-quality-failed data-stale; do
+# P2f A3：green-lot-aging（source brewline.procurement）/ A3 adds green-lot-aging.
+declare -A rule_source=([data-quality-failed]=brewline.data [data-stale]=brewline.data [green-lot-aging]=brewline.procurement)
+for r in data-quality-failed data-stale green-lot-aging; do
   rr=$(aws events describe-rule --name "brewline-${env_name}-${r}" --event-bus-name "$bus" --region "$region" --output json)
-  check "Rule ${r} source" "$(jq -r '.EventPattern | fromjson | .source[0]' <<<"$rr")" "brewline.data"
+  check "Rule ${r} source" "$(jq -r '.EventPattern | fromjson | .source[0]' <<<"$rr")" "${rule_source[$r]}"
   rt=$(aws events list-targets-by-rule --rule "brewline-${env_name}-${r}" --event-bus-name "$bus" --region "$region" --output json)
   check "Rule ${r} → ops topic" "$(jq -r '.Targets[0].Arn' <<<"$rt")" "$topic_arn"
   check "Rule ${r} DLQ" "$(jq -r '.Targets[0].DeadLetterConfig.Arn // "none"' <<<"$rt")" "$dlq_arn"
@@ -230,6 +232,7 @@ check "Analytics async on-failure → DLQ" "$(jq -r '.DestinationConfig.OnFailur
 arole=$(jq -r .Role <<<"$acfg")
 serving="${lake_arn}/analytics/serving/procurement/dashboard.json"
 check "Analytics PutObject dashboard.json"             "$(sim "$arole" s3:PutObject "$serving")" "allowed"
+check "Analytics GetObject dashboard.json (A3)"        "$(sim "$arole" s3:GetObject "$serving")" "allowed"
 check "Analytics GetObject curated fx"                 "$(sim "$arole" s3:GetObject "${lake_arn}/curated/fx_usd_twd_daily/snapshot=2026-12-15/x")" "allowed"
 check "Analytics Athena in workgroup"                  "$(sim "$arole" athena:StartQueryExecution "arn:aws:athena:${region}:${account}:workgroup/${workgroup}")" "allowed"
 check "Analytics PutObject other serving key (neg)"    "$(sim "$arole" s3:PutObject "${lake_arn}/analytics/serving/procurement/other.json")" "implicitDeny"
@@ -237,10 +240,33 @@ check "Analytics PutObject curated/ (neg)"             "$(sim "$arole" s3:PutObj
 check "Analytics GetObject raw/ (neg)"                 "$(sim "$arole" s3:GetObject "${lake_arn}/raw/cbc-fx/dt=2026-12-15/x")" "implicitDeny"
 check "Analytics DeleteObject dashboard.json (neg)"    "$(sim "$arole" s3:DeleteObject "$serving")" "implicitDeny"
 check "Analytics Athena primary (neg)"                 "$(sim "$arole" athena:StartQueryExecution "arn:aws:athena:${region}:${account}:workgroup/primary")" "implicitDeny"
-check "Analytics PutEvents (neg, A3 adds it)"          "$(sim "$arole" events:PutEvents "$bus_arn" --context-entries "$src_ctx")" "implicitDeny"
-check "Analytics DynamoDB GetItem (neg, A3 adds Query)" "$(sim "$arole" dynamodb:GetItem "$table_arn")" "implicitDeny"
+check "Analytics GetObject other serving key (neg)"    "$(sim "$arole" s3:GetObject "${lake_arn}/analytics/serving/procurement/other.json")" "implicitDeny"
 check "Analytics KMS direct (neg)"                     "$(sim "$arole" kms:Decrypt "$key_arn")" "implicitDeny"
 check "Analytics GetObject coffee (${want_imf})"       "$(sim "$arole" s3:GetObject "${lake_arn}/curated/coffee_price_monthly/snapshot=2026-12-15/x")" "$want_imf"
+
+# --- 9c) 生豆老化（P2f A3）：只讀 DynamoDB（兩種 Query，Select＋欄位白名單）、只發 brewline.procurement ---
+# Green-lot aging: two Queries with Select and attribute allow-lists; publishes brewline.procurement only.
+# 欄位清單＝services/shipment/src/edge-attributes.ts、services/procurement/src/dashboard/aging-repo.ts META_ATTRIBUTES。
+lk() { echo "ContextKeyName=dynamodb:LeadingKeys,ContextKeyValues=$1,ContextKeyType=stringList"; }
+sel() { echo "ContextKeyName=dynamodb:Select,ContextKeyValues=$1,ContextKeyType=string"; }
+attrs() { echo "ContextKeyName=dynamodb:Attributes,ContextKeyValues=$1,ContextKeyType=stringList"; }
+edge_attrs='pk,sk,entity,shipment_id,planned_departure,pol,pod,status,synthetic'
+meta_attrs='pk,sk,ata,status,synthetic'
+proc_ctx="ContextKeyName=events:source,ContextKeyValues=brewline.procurement,ContextKeyType=string"
+q() { sim "$arole" dynamodb:Query "$table_arn" --context-entries "$@"; }
+check "Analytics Query LOT# edge attributes"           "$(q "$(lk 'LOT#L-2026-004')" "$(sel SPECIFIC_ATTRIBUTES)" "$(attrs "$edge_attrs")")" "allowed"
+check "Analytics Query SHIP# META attributes"          "$(q "$(lk 'SHIP#sh_x')" "$(sel SPECIFIC_ATTRIBUTES)" "$(attrs "$meta_attrs")")" "allowed"
+check "Analytics PutEvents brewline.procurement"       "$(sim "$arole" events:PutEvents "$bus_arn" --context-entries "$proc_ctx")" "allowed"
+check "Analytics Query LOT# without Select (neg)"      "$(q "$(lk 'LOT#L-2026-004')" "$(attrs "$edge_attrs")")" "implicitDeny"
+check "Analytics Query LOT# ALL_ATTRIBUTES (neg)"      "$(q "$(lk 'LOT#L-2026-004')" "$(sel ALL_ATTRIBUTES)")" "implicitDeny"
+check "Analytics Query SHIP# booking ref (neg)"        "$(q "$(lk 'SHIP#sh_x')" "$(sel SPECIFIC_ATTRIBUTES)" "$(attrs "pk,sk,ata,carrier_booking_reference")")" "implicitDeny"
+check "Analytics Query SHIP# edge attributes (neg)"    "$(q "$(lk 'SHIP#sh_x')" "$(sel SPECIFIC_ATTRIBUTES)" "$(attrs "pk,sk,shipment_id")")" "implicitDeny"
+check "Analytics Query TENANT# (neg)"                  "$(q "$(lk 'TENANT#t_x')" "$(sel SPECIFIC_ATTRIBUTES)" "$(attrs "pk,sk,status")")" "implicitDeny"
+check "Analytics Query an index (neg)"                 "$(sim "$arole" dynamodb:Query "${table_arn}/index/gsi1" --context-entries "$(lk 'LOT#L-2026-004')" "$(sel SPECIFIC_ATTRIBUTES)" "$(attrs "$edge_attrs")")" "implicitDeny"
+check "Analytics GetItem SHIP# (neg, Query only)"      "$(sim "$arole" dynamodb:GetItem "$table_arn" --context-entries "$(lk 'SHIP#sh_x')" "$(attrs "$meta_attrs")")" "implicitDeny"
+check "Analytics PutItem (neg)"                        "$(sim "$arole" dynamodb:PutItem "$table_arn" --context-entries "$(lk 'LOT#L-2026-004')")" "implicitDeny"
+check "Analytics Scan (neg)"                           "$(sim "$arole" dynamodb:Scan "$table_arn")" "explicitDeny"
+check "Analytics PutEvents brewline.data (neg)"        "$(sim "$arole" events:PutEvents "$bus_arn" --context-entries "$src_ctx")" "implicitDeny"
 # 內容要 kms:Decrypt，唯讀角色沒有（verify-lake-stack.sh #19）→ 只看物件中繼資料；內容由單元測試與手動 M1 檢查。
 # Reading the content needs kms:Decrypt, which this role lacks: check metadata only (content: unit tests + manual M1).
 herr=$(aws s3api head-object --bucket "$lake" --key analytics/serving/procurement/dashboard.json --region "$region" --output json 2>&1) && hrc=0 || hrc=$?

@@ -54,6 +54,9 @@ export class EventsStack extends Stack {
       // P2e: data-quality events from the procurement ingest function and curate state machine (same names as there).
       `brewline-${envName}-procurement-ingest`,
       `brewline-${envName}-procurement-curate`,
+      // P2f A3（D7）：GreenLotAging（source brewline.procurement）。名稱＝ProcurementStack.analyticsRoleName。
+      // P2f A3: green-lot aging events from the procurement analytics function (same name as there).
+      `brewline-${envName}-procurement-analytics`,
     ];
   }
 

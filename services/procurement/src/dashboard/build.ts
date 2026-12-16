@@ -14,6 +14,7 @@ import {
   FX_DAILY_DAYS,
   FX_MA_WINDOW,
   FxBlock,
+  GreenAgingBlock,
   Point,
   SCALE,
   WeatherBlock,
@@ -152,6 +153,8 @@ export interface DashboardInput {
   readonly snapshots: Partial<Record<SourceId, string>>;
   readonly fxRows?: readonly Point[];
   readonly coffeeRows?: readonly (readonly [string, string, string])[];
+  /** A3：生豆老化（handler 一律提供）/ Green-lot aging (always provided by the handler from A3 on). */
+  readonly greenAging?: GreenAgingBlock;
 }
 
 export function buildDashboard(i: DashboardInput): Dashboard {
@@ -164,6 +167,7 @@ export function buildDashboard(i: DashboardInput): Dashboard {
     fx: fxBlock(on('cbc-fx') ? i.fxRows : undefined),
     coffee_price: coffeeBlock(i.coffeeRows, on('imf-pcps')),
     weather_anomaly: weatherBlock(on('open-meteo')),
+    ...(i.greenAging ? { green_aging: i.greenAging } : {}),
     sources: {
       fx_snapshot: i.snapshots['cbc-fx'] ?? null,
       coffee_snapshot: i.snapshots['imf-pcps'] ?? null,

@@ -26,6 +26,8 @@ export const curatedPrefix = (table: string): string => `curated/${table}/`;
 
 /** 事件 source（D6）/ Event source for data-quality events. */
 export const DATA_EVENT_SOURCE = 'brewline.data';
+/** 採購判斷的事件 source（P2f A3：`GreenLotAging`）/ Event source for procurement findings (green-lot aging). */
+export const PROCUREMENT_EVENT_SOURCE = 'brewline.procurement';
 
 /**
  * DQ 失敗的原因（固定列舉，寫進事件 detail；不含資料內容）。

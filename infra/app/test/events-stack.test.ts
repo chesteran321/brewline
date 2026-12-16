@@ -95,6 +95,8 @@ describe.each(['dev', 'prod'] as const)('EventsStack (%s)', (envName) => {
     expect(allowed).toContain('StreamPublisherRole');
     expect(allowed).toContain(`:iam::${cfg.account}:role/brewline-${envName}-orders-replenish"`);
     expect(allowed).toContain(`:iam::${cfg.account}:role/aws-reserved/sso.amazonaws.com/*/AWSReservedSSO_Admin_*"`);
+    // P2e／P2f A3：採購的三個發布者（ingest、curate、analytics）/ The three procurement publishers.
+    for (const r of ['procurement-ingest', 'procurement-curate', 'procurement-analytics']) expect(allowed).toContain(`role/brewline-${envName}-${r}"`);
     // Dev 才有訂單測試函數 / Only Dev has the order-test publisher.
     expect(allowed.includes(`role/brewline-${envName}-orders-tests"`)).toBe(cfg.api.orderTests);
     // 反向：沒有放行整個帳號或整個 orders-* 前綴、沒有 Developer
