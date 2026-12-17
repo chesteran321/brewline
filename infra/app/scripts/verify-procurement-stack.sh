@@ -176,8 +176,10 @@ if $weather_on; then
   check "normals table columns" "$(jq -c '[.StorageDescriptor.Columns[] | "\(.Name):\(.Type)"]' <<<"$gt")" '["lot_id:string","month_day:string","normal_30d_mm:decimal(12,4)","years:int"]'
   check "normals table partitions" "$(jq -r '(.PartitionKeys // []) | length' <<<"$gt")" "0"
   # curate 規則不會比對到 baseline 前綴 / The curate rule never matches the baseline prefix.
+  # 先把每個前綴存成 $p：在 `"…" | startswith(.)` 裡 `.` 已經變成左邊的字串本身（2026-12-17 Dev 部署驗證誤判 3 筆）。
+  # Bind each prefix to $p first: inside `"…" | startswith(.)` the dot is the string itself (false positives on 2026-12-17).
   check "curate rule excludes raw/open-meteo-baseline/" "$(aws events describe-rule --name "brewline-${env_name}-procurement-raw" --region "$region" \
-    --query EventPattern --output text | jq -r '[.detail.object.key[].prefix | select("raw/open-meteo-baseline/dt=x" | startswith(.))] | length')" "0"
+    --query EventPattern --output text | jq -r '[.detail.object.key[].prefix | . as $p | select("raw/open-meteo-baseline/dt=x" | startswith($p))] | length')" "0"
 fi
 
 # --- 8) 擷取角色：政策模擬 / Ingest role: policy simulation ---
