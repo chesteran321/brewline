@@ -4,15 +4,25 @@ import { Tracer } from '@aws-lambda-powertools/tracer';
 import { AthenaClient, GetQueryExecutionCommand, GetQueryResultsCommand, StartQueryExecutionCommand } from '@aws-sdk/client-athena';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { EventBridgeClient, PutEventsCommand, PutEventsRequestEntry } from '@aws-sdk/client-eventbridge';
-import { ListObjectsV2Command, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { DeleteObjectsCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { z } from 'zod';
 import { readDashboard } from '../api/serving-reader';
 import { ArrivalReader, greenAgingBlock, newlyAging, parseThreshold } from '../dashboard/aging';
 import { LotArrivalRepo } from '../dashboard/aging-repo';
 import { buildDashboard } from '../dashboard/build';
-import { Point, SERVING_KEY } from '../dashboard/model';
+import { NORMALS_PREFIX, Point, SERVING_KEY } from '../dashboard/model';
 import { coffeeSql, fxSql } from '../dashboard/sql';
+import {
+  normalsChecksum,
+  normalsDqProblems,
+  normalsDqSql,
+  normalsReadSql,
+  normalsTableProblems,
+  normalsUnloadSql,
+  weatherAnomalyBlock,
+  weatherSql,
+} from '../dashboard/weather';
 import { greenLotAging } from '../events';
 import { latestSnapshot } from '../freshness';
 import { SourceId, curatedPrefix, isSourceId } from '../model';
@@ -40,7 +50,11 @@ const tracer = new Tracer();
 const ATHENA_POLL_MS = 1_000;
 const ATHENA_MAX_WAIT_MS = 60_000;
 
-const EventSchema = z.object({ build: z.literal('dashboard'), now: z.string().datetime().optional() }).strict();
+const EventSchema = z.union([
+  z.object({ build: z.literal('dashboard'), now: z.string().datetime().optional() }).strict(),
+  // A4：1991–2020 基準表（手動；沒有 now）/ The normals table (manual; no `now`).
+  z.object({ build: z.literal('weather-normals') }).strict(),
+]);
 
 let s3: S3Client | undefined;
 let athena: AthenaClient | undefined;
@@ -129,6 +143,58 @@ async function latestSnapshotOf(bucket: string, source: SourceId): Promise<strin
   return latestSnapshot(prefixes);
 }
 
+export interface NormalsSummary {
+  readonly outcome: 'weather-normals';
+  readonly lots: number;
+  readonly rows: number;
+  readonly deleted: number;
+  /** 內容雜湊前 16 碼（重跑應相同，M6）/ Content hash prefix; a rerun must match. */
+  readonly checksum: string;
+}
+
+/** 刪掉基準表的所有物件（UNLOAD 要求目的地為空）/ Empties the normals prefix (UNLOAD needs an empty destination). */
+async function emptyNormalsPrefix(bucket: string): Promise<number> {
+  let deleted = 0;
+  let token: string | undefined;
+  do {
+    const out = await s3c().send(new ListObjectsV2Command({ Bucket: bucket, Prefix: NORMALS_PREFIX, ContinuationToken: token }));
+    const keys = (out.Contents ?? []).flatMap((o) => (o.Key ? [{ Key: o.Key }] : []));
+    if (keys.length > 0) {
+      const r = await s3c().send(new DeleteObjectsCommand({ Bucket: bucket, Delete: { Objects: keys, Quiet: true } }));
+      if ((r.Errors ?? []).length > 0) throw new Error(`DeleteObjects failed for ${r.Errors!.length} objects`);
+      deleted += keys.length;
+    }
+    token = out.IsTruncated ? out.NextContinuationToken : undefined;
+  } while (token);
+  return deleted;
+}
+
+/**
+ * A4 `{build:"weather-normals"}`：DQ（raw baseline）→ 不通過丟錯、什麼都不寫 → 清空 → UNLOAD → 讀回檢查＋checksum。
+ * 重跑：同樣的 raw → 同樣的表（decimal 運算）→ 同樣的 checksum。
+ * DQ on the raw baseline (throw without writing on failure) → empty → UNLOAD → read back, check and hash.
+ */
+async function buildNormals(bucket: string, started: number): Promise<NormalsSummary> {
+  if (!enabledSources().includes('open-meteo')) throw new Error('source open-meteo disabled in this environment');
+  const dq = normalsDqProblems(await queryRows(normalsDqSql()));
+  // 問題清單只有批次、筆數與計數（沒有降雨值）/ Problems carry lot ids and counts only.
+  if (dq.length > 0) throw new Error(`weather normals DQ failed: ${dq.join('; ')}`);
+  const deleted = await emptyNormalsPrefix(bucket);
+  await queryRows(normalsUnloadSql(bucket));
+  const rows = await queryRows(normalsReadSql());
+  const problems = normalsTableProblems(rows);
+  if (problems.length > 0) throw new Error(`weather normals check failed: ${problems.join('; ')}`);
+  const summary: NormalsSummary = {
+    outcome: 'weather-normals',
+    lots: new Set(rows.map((r) => r[0])).size,
+    rows: rows.length,
+    deleted,
+    checksum: normalsChecksum(rows).slice(0, 16),
+  };
+  logger.info('procurement weather normals', { ...summary, ms: Date.now() - started });
+  return summary;
+}
+
 export interface AnalyticsSummary {
   readonly outcome: 'dashboard';
   readonly fx: string;
@@ -139,13 +205,15 @@ export interface AnalyticsSummary {
   readonly green_notified: number;
   readonly fx_rows: number;
   readonly coffee_rows: number;
+  readonly weather_rows: number;
   readonly bytes: number;
 }
 
-export async function handler(event: unknown): Promise<AnalyticsSummary> {
+export async function handler(event: unknown): Promise<AnalyticsSummary | NormalsSummary> {
   const started = Date.now();
   const parsed = EventSchema.safeParse(event);
   if (!parsed.success) throw new Error('unsupported event');
+  if (parsed.data.build === 'weather-normals') return buildNormals(env('LAKE_BUCKET'), started);
   // `now` 只在 Dev 接受（M5 老化測試）/ `now` is a Dev-only test hook.
   if (parsed.data.now !== undefined && !testHooksAllowed()) throw new Error('now override disabled in this environment');
   const realNow = clock();
@@ -164,6 +232,9 @@ export async function handler(event: unknown): Promise<AnalyticsSummary> {
   const coffeeRows = snapshots['imf-pcps']
     ? (await queryRows(coffeeSql(snapshots['imf-pcps']))).map(([s = '', m = '', v = '']) => [s, m, v] as const)
     : undefined;
+  // A4：天氣異常（最新快照一個分區＋基準表；基準表沒有檔案 → baseline_missing）/ Weather anomaly.
+  const weatherRows = snapshots['open-meteo'] ? await queryRows(weatherSql(snapshots['open-meteo'])) : undefined;
+  const weather = weatherAnomalyBlock(weatherRows, enabled.includes('open-meteo'));
 
   // A3：老化區塊 → 和寫入前的檔案比對 → 剛跨過門檻的才發事件（D7）/ Aging, compared with the file before overwriting.
   const greenAging = await greenAgingBlock(arrivalReader(), judgeNow, threshold);
@@ -179,7 +250,7 @@ export async function handler(event: unknown): Promise<AnalyticsSummary> {
     ),
   );
 
-  const dashboard = buildDashboard({ env: env('ENV_NAME'), generatedAt: realNow, enabled, snapshots, fxRows, coffeeRows, greenAging });
+  const dashboard = buildDashboard({ env: env('ENV_NAME'), generatedAt: realNow, enabled, snapshots, fxRows, coffeeRows, greenAging, weather });
   const body = JSON.stringify(dashboard);
   // 不帶加密標頭：由 bucket 預設加密套用 CMK（P2a 教訓）/ No SSE headers: the bucket default applies the CMK.
   await s3c().send(new PutObjectCommand({ Bucket: bucket, Key: SERVING_KEY, Body: body, ContentType: 'application/json; charset=utf-8' }));
@@ -194,6 +265,7 @@ export async function handler(event: unknown): Promise<AnalyticsSummary> {
     green_notified: crossed.length,
     fx_rows: fxRows?.length ?? 0,
     coffee_rows: coffeeRows?.length ?? 0,
+    weather_rows: weatherRows?.length ?? 0,
     bytes: Buffer.byteLength(body),
   };
   logger.info('procurement dashboard', { ...summary, ms: Date.now() - started });

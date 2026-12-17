@@ -20,7 +20,7 @@ import {
 import { EDGE_QUERY_LIMIT, LotArrivalRepo, META_ATTRIBUTES, edgeSkUpperBound } from '../src/dashboard/aging-repo';
 import { INTAKE_BASIS, SERVING_KEY } from '../src/dashboard/model';
 import { greenLotAging } from '../src/events';
-import { handler, setDepsForTesting } from '../src/handlers/analytics';
+import { AnalyticsSummary, handler, setDepsForTesting } from '../src/handlers/analytics';
 
 const NOW = new Date('2026-12-15T10:10:05Z');
 
@@ -240,7 +240,7 @@ describe('analytics handler: aging (A3)', () => {
     s3m.on(GetObjectCommand).resolves({
       Body: body({ schema: 1, green_aging: { lots: [{ lot_id: 'L-2026-004', status: 'ok', aging: true }] } }),
     } as never);
-    const out = await handler({ build: 'dashboard' });
+    const out = (await handler({ build: 'dashboard' })) as AnalyticsSummary;
     expect(out.green_notified).toBe(0);
     expect(ebm.commandCalls(PutEventsCommand)).toHaveLength(0);
     expect(s3m.commandCalls(PutObjectCommand)).toHaveLength(1);

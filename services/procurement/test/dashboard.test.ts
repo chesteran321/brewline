@@ -14,7 +14,7 @@ import {
 } from '../src/dashboard/build';
 import { Point, SERVING_KEY } from '../src/dashboard/model';
 import { coffeeSql, fxSql } from '../src/dashboard/sql';
-import { handler, setDepsForTesting } from '../src/handlers/analytics';
+import { AnalyticsSummary, handler, setDepsForTesting } from '../src/handlers/analytics';
 import { SOURCES } from '../src/sources';
 
 const NOW = new Date('2026-12-15T10:10:05Z');
@@ -191,16 +191,18 @@ describe('analytics handler', () => {
   });
   afterEach(() => setDepsForTesting(undefined));
 
-  test('Dev: latest snapshots → two queries in the workgroup → one PutObject to the fixed key, no SSE headers', async () => {
+  test('Dev: latest snapshots → three queries (fx, coffee, weather) in the workgroup → one PutObject to the fixed key, no SSE headers', async () => {
     am.on(GetQueryResultsCommand)
       .resolvesOnce({ ResultSet: { Rows: [header, row('2026-12-12', '33.0960'), row('2026-12-15', '33.0400')] } })
-      .resolvesOnce({ ResultSet: { Rows: [header, row('PCOFFOTM', '2026-11-01', '300.1'), row('PCOFFROB', '2026-11-01', '200.2')] } });
+      .resolvesOnce({ ResultSet: { Rows: [header, row('PCOFFOTM', '2026-11-01', '300.1'), row('PCOFFROB', '2026-11-01', '200.2')] } })
+      // A4：基準表還沒有檔案 → normal 是 null / Normals table still empty → null normals.
+      .resolvesOnce({ ResultSet: { Rows: [header, { Data: [{ VarCharValue: 'L-2026-001' }, { VarCharValue: '2026-12-10' }, { VarCharValue: '30' }, { VarCharValue: '12.4000' }, {}] }] } });
     const out = await handler({ build: 'dashboard' });
-    expect(out).toMatchObject({ outcome: 'dashboard', fx: 'ok', coffee_price: 'ok', weather_anomaly: 'baseline_missing', fx_rows: 2, coffee_rows: 2 });
+    expect(out).toMatchObject({ outcome: 'dashboard', fx: 'ok', coffee_price: 'ok', weather_anomaly: 'baseline_missing', fx_rows: 2, coffee_rows: 2, weather_rows: 1 });
     expect(out).toMatchObject({ green_lots: 8, green_aging: 0, green_notified: 0 });
     expect(ebm.commandCalls(PutEventsCommand)).toHaveLength(0);
     const qs = am.commandCalls(StartQueryExecutionCommand).map((c) => c.args[0].input);
-    expect(qs).toHaveLength(2);
+    expect(qs).toHaveLength(3);
     expect(qs.every((q) => q.WorkGroup === 'brewline-dev-analytics' && q.QueryString!.includes("snapshot = '2026-12-15'"))).toBe(true);
     const puts = s3m.commandCalls(PutObjectCommand);
     expect(puts).toHaveLength(1);
@@ -218,9 +220,12 @@ describe('analytics handler', () => {
     process.env.ENABLED_SOURCES = 'cbc-fx,open-meteo';
     process.env.ENV_NAME = 'prod';
     am.on(GetQueryResultsCommand).resolves({ ResultSet: { Rows: [header, row('2026-12-15', '33.0400')] } });
-    const out = await handler({ build: 'dashboard' });
+    const out = (await handler({ build: 'dashboard' })) as AnalyticsSummary;
     expect(out.coffee_price).toBe('source_not_enabled');
-    expect(am.commandCalls(StartQueryExecutionCommand)).toHaveLength(1);
+    // fx＋weather，沒有咖啡 / fx and weather, no coffee query.
+    const sqls = am.commandCalls(StartQueryExecutionCommand).map((c) => c.args[0].input.QueryString!);
+    expect(sqls).toHaveLength(2);
+    expect(sqls.some((q) => q.includes('coffee_price_monthly'))).toBe(false);
     const listed = s3m.commandCalls(ListObjectsV2Command).map((c) => c.args[0].input.Prefix);
     expect(listed).not.toContain('curated/coffee_price_monthly/');
   });
@@ -230,7 +235,7 @@ describe('analytics handler', () => {
     am.on(GetQueryResultsCommand)
       .resolvesOnce({ ResultSet: { Rows: [header, row('2026-12-12', '33.0960')] }, NextToken: 't2' })
       .resolvesOnce({ ResultSet: { Rows: [row('2026-12-15', '33.0400')] } });
-    expect((await handler({ build: 'dashboard' })).fx_rows).toBe(2);
+    expect(((await handler({ build: 'dashboard' })) as AnalyticsSummary).fx_rows).toBe(2);
     expect(am.commandCalls(GetQueryResultsCommand)[1]!.args[0].input.NextToken).toBe('t2');
   });
 
@@ -248,7 +253,7 @@ describe('analytics handler', () => {
     expect(s3m.commandCalls(PutObjectCommand)).toHaveLength(0);
   });
 
-  test.each([[{}], [{ build: 'weather-normals' }], [{ build: 'dashboard', now: 'tomorrow' }], [{ build: 'dashboard', x: 1 }], [{ source: 'cbc-fx' }]])(
+  test.each([[{}], [{ build: 'weather-normals', now: '2027-01-01T00:00:00Z' }], [{ build: 'normals' }], [{ build: 'dashboard', now: 'tomorrow' }], [{ build: 'dashboard', x: 1 }], [{ source: 'cbc-fx' }]])(
     'unsupported payload %j → throws before any I/O',
     async (ev) => {
       await expect(handler(ev)).rejects.toThrow('unsupported event');

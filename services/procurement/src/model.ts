@@ -19,6 +19,8 @@ export function isSourceId(v: unknown): v is SourceId {
 
 export const RAW_DATABASE = 'brewline_raw';
 export const CURATED_DATABASE = 'brewline_curated';
+/** 彙總與儀表板（P2f A4：`origin_precip_normals`）/ Aggregates (the A4 normals table). */
+export const ANALYTICS_DATABASE = 'brewline_analytics';
 
 export const rawPrefix = (source: SourceId): string => `raw/${source}/`;
 export const quarantinePrefix = (source: SourceId): string => `quarantine/${source}/`;

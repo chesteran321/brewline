@@ -10,10 +10,12 @@ import * as sns from 'aws-cdk-lib/aws-sns';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 import { Construct } from 'constructs';
-import { CURATED_DATABASE, DATA_EVENT_SOURCE, PROCUREMENT_EVENT_SOURCE, RAW_DATABASE, SOURCE_IDS, SourceId } from '../../../../services/procurement/src/model';
+import { ANALYTICS_DATABASE, CURATED_DATABASE, DATA_EVENT_SOURCE, PROCUREMENT_EVENT_SOURCE, RAW_DATABASE, SOURCE_IDS, SourceId } from '../../../../services/procurement/src/model';
 import { SOURCES } from '../../../../services/procurement/src/sources';
 import { BUCKET_MARKER, DQ_COLUMNS, DT_MARKER, curateSql } from '../../../../services/procurement/src/sql';
-import { SERVING_KEY } from '../../../../services/procurement/src/dashboard/model';
+import { NORMALS_PREFIX, NORMALS_TABLE, SERVING_KEY } from '../../../../services/procurement/src/dashboard/model';
+import { BASELINE_PREFIX, BASELINE_RAW_TABLE } from '../../../../services/procurement/src/sources/open-meteo-baseline';
+import { OPEN_METEO_ATTRIBUTION, OPEN_METEO_BASE, OPEN_METEO_LICENSE, OPEN_METEO_SOURCE_ID } from '../../../../services/procurement/src/sources/open-meteo';
 import { META_ATTRIBUTES } from '../../../../services/procurement/src/dashboard/aging-repo';
 import { EDGE_ATTRIBUTES } from '../../../../services/shipment/src/edge-attributes';
 import { EnvName, LambdaSettings, ProcurementSettings } from '../config';
@@ -69,6 +71,7 @@ export const DASHBOARD_SCHEDULE = 'cron(10 18 * * ? *)';
  * | Glue 表（raw、curated）| partition projection，CDK 定義（D4）；table properties 記錄出處（docs/12 §5）|
  * | 預先計算函數 `brewline-<env>-procurement-analytics`＋每日 18:10 排程（P2f D1） | 最新快照 → `analytics/serving/procurement/dashboard.json`（staff API 只讀這個檔）；失敗 → DLQ |
  * | 生豆老化（P2f A3，D6／D7；analytics 角色在 bus 白名單） | 只讀 DynamoDB（兩種 Query，Select＋欄位白名單）→ 剛跨過門檻 → `GreenLotAging` → 規則 `…-green-lot-aging` → `ops-alerts` |
+ * | 天氣異常（P2f A4，D5；只在啟用 open-meteo 的環境） | 擷取函數回補 `raw/open-meteo-baseline/`（手動）→ analytics `{build:"weather-normals"}` → `analytics/origin_precip_normals/`（Parquet）→ 每日 `dashboard.json` 的 `weather_anomaly` |
  */
 export class ProcurementStack extends Stack {
   public static parameterPrefix(envName: EnvName): string {
@@ -147,8 +150,14 @@ export class ProcurementStack extends Stack {
     const quarObjs = sources.map((s) => `${bucketArn}/quarantine/${s.id}/*`);
     const curObjs = sources.map((s) => `${bucketArn}/curated/${s.curatedTable}/*`);
     const glueArn = (kind: string, rest: string) => `arn:${this.partition}:glue:${this.region}:${this.account}:${kind}${rest}`;
+    // A4：天氣基準只在啟用 open-meteo 的環境（目前兩個環境都有）/ Weather baseline only where open-meteo is enabled.
+    const weatherOn = enabled.includes('open-meteo');
+    const baselineObjs = `${bucketArn}/${BASELINE_PREFIX}*`;
+    const normalsObjs = `${bucketArn}/${NORMALS_PREFIX}*`;
     const ingestStatements = [
       new iam.PolicyStatement({ sid: 'WriteRaw', actions: ['s3:PutObject'], resources: rawObjs }),
+      // A4：回補只能寫這個前綴（不在 curate 規則的 raw/open-meteo/dt= 內）/ Backfill writes only here (outside the curate rule).
+      ...(weatherOn ? [new iam.PolicyStatement({ sid: 'WriteBaseline', actions: ['s3:PutObject'], resources: [baselineObjs] })] : []),
       new iam.PolicyStatement({ sid: 'WriteQuarantine', actions: ['s3:PutObject'], resources: quarObjs }),
       new iam.PolicyStatement({
         sid: 'KmsViaS3',
@@ -295,6 +304,34 @@ export class ProcurementStack extends Stack {
         },
       }),
       new iam.PolicyStatement({ sid: 'DenyScan', effect: iam.Effect.DENY, actions: ['dynamodb:Scan'], resources: [tableArn, `${tableArn}/index/*`] }),
+      // A4：基準表（讀 raw baseline → UNLOAD 到 analytics/origin_precip_normals/；先刪再寫）＋每日讀基準表
+      // A4: build the normals table from the raw baseline (delete, then UNLOAD) and read it daily.
+      ...(weatherOn
+        ? [
+            new iam.PolicyStatement({
+              sid: 'WeatherCatalog',
+              actions: ['glue:GetDatabase', 'glue:GetTable', 'glue:GetPartition', 'glue:GetPartitions'],
+              resources: [
+                glueArn('database/', RAW_DATABASE),
+                glueArn('table/', `${RAW_DATABASE}/${BASELINE_RAW_TABLE}`),
+                glueArn('database/', ANALYTICS_DATABASE),
+                glueArn('table/', `${ANALYTICS_DATABASE}/${NORMALS_TABLE}`),
+              ],
+            }),
+            new iam.PolicyStatement({
+              sid: 'ListWeather',
+              actions: ['s3:ListBucket'],
+              resources: [bucketArn],
+              conditions: { StringLike: { 's3:prefix': [`${BASELINE_PREFIX}*`, `${NORMALS_PREFIX}*`] } },
+            }),
+            new iam.PolicyStatement({ sid: 'ReadBaseline', actions: ['s3:GetObject'], resources: [baselineObjs] }),
+            new iam.PolicyStatement({
+              sid: 'Normals',
+              actions: ['s3:GetObject', 's3:PutObject', 's3:DeleteObject', 's3:AbortMultipartUpload', 's3:ListMultipartUploadParts'],
+              resources: [normalsObjs],
+            }),
+          ]
+        : []),
       new iam.PolicyStatement({
         sid: 'KmsViaDynamoDb',
         actions: ['kms:Decrypt'],
@@ -333,6 +370,16 @@ export class ProcurementStack extends Stack {
       id: `AwsSolutions-IAM5[Resource::arn:aws:s3:::<SsmParameterValuebrewline${envName}lakeresultsbucketnameC96584B6F00A464EAD1953AFF4B05118Parameter>/athena/*]`,
       reason: 'Athena writes query results under the workgroup-enforced athena/ prefix with generated names.',
     });
+    if (weatherOn) {
+      Validations.of(analytics.role).acknowledge({
+        id: `AwsSolutions-IAM5[Resource::<SsmParameterValuebrewline${envName}lakebucketarnC96584B6F00A464EAD1953AFF4B05118Parameter>/${BASELINE_PREFIX}*]`,
+        reason: 'The 1991–2020 baseline is one object per point per backfill day (dt=<date>/<lot>-<hash>); the prefix cannot be narrower (P2f A4).',
+      });
+      Validations.of(analytics.role).acknowledge({
+        id: `AwsSolutions-IAM5[Resource::<SsmParameterValuebrewline${envName}lakebucketarnC96584B6F00A464EAD1953AFF4B05118Parameter>/${NORMALS_PREFIX}*]`,
+        reason: 'Athena UNLOAD writes the normals table as generated Parquet file names under this one prefix (P2f A4).',
+      });
+    }
 
     // 前綴萬用字元的 cdk-nag 例外（每天每來源一個物件，鍵含日期）/ Prefix wildcards: one object per source per day.
     const bucketToken = `<SsmParameterValuebrewline${envName}lakebucketarnC96584B6F00A464EAD1953AFF4B05118Parameter>`;
@@ -350,6 +397,13 @@ export class ProcurementStack extends Stack {
       Validations.of(role).acknowledge({
         id: `AwsSolutions-IAM5[Resource::${resultsToken}/athena/*]`,
         reason: 'Athena writes query results under the workgroup-enforced athena/ prefix with generated names.',
+      });
+    }
+
+    if (weatherOn) {
+      Validations.of(ingest.role).acknowledge({
+        id: `AwsSolutions-IAM5[Resource::${bucketToken}/${BASELINE_PREFIX}*]`,
+        reason: 'The 1991–2020 baseline backfill writes one object per point (dt=<date>/<lot>-<hash>); the prefix cannot be narrower (P2f A4).',
       });
     }
 
@@ -532,6 +586,65 @@ export class ProcurementStack extends Stack {
           storageDescriptor: {
             location: uri(`curated/${s.curatedTable}/`),
             columns: CURATED_COLUMNS[s.id],
+            inputFormat: 'org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat',
+            outputFormat: 'org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat',
+            serdeInfo: { serializationLibrary: 'org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe' },
+          },
+        },
+      });
+    }
+
+    // A4：天氣基準的 raw 表（JSON、全部 string、dt projection）與基準表（Parquet、無分區）
+    // A4: the raw baseline table and the 1991–2020 normals table.
+    if (weatherOn) {
+      const weatherLineage = {
+        source_id: OPEN_METEO_SOURCE_ID,
+        source_url: OPEN_METEO_BASE,
+        license: OPEN_METEO_LICENSE,
+        attribution_text: OPEN_METEO_ATTRIBUTION,
+        synthetic: 'false',
+      };
+      new glue.CfnTable(this, 'RawTable_open_meteo_baseline', {
+        catalogId: this.account,
+        databaseName: RAW_DATABASE,
+        tableInput: {
+          name: BASELINE_RAW_TABLE,
+          description: 'Open-Meteo ERA5 daily precipitation 1990-12-02..2020-12-31 per origin point, one-off backfill (P2f A4); JSON Lines (gzip), all strings',
+          tableType: 'EXTERNAL_TABLE',
+          partitionKeys: [{ name: 'dt', type: 'string' }],
+          parameters: {
+            classification: 'json',
+            ...projection('dt', BASELINE_PREFIX),
+            ...weatherLineage,
+            ingested_by: `brewline-${envName}-procurement-ingest`,
+          },
+          storageDescriptor: {
+            location: uri(BASELINE_PREFIX),
+            columns: ['lot_id', 'geonameid', 'date', 'precipitation_sum', 'model', 'units', 'retrieved_at', 'source_url'].map((name) => ({ name, type: 'string' })),
+            inputFormat: 'org.apache.hadoop.mapred.TextInputFormat',
+            outputFormat: 'org.apache.hadoop.hive.ql.io.HiveIgnoreKeyTextOutputFormat',
+            serdeInfo: { serializationLibrary: 'org.openx.data.jsonserde.JsonSerDe', parameters: { 'ignore.malformed.json': 'false' } },
+          },
+        },
+      });
+      new glue.CfnTable(this, 'NormalsTable', {
+        catalogId: this.account,
+        databaseName: ANALYTICS_DATABASE,
+        tableInput: {
+          name: NORMALS_TABLE,
+          description:
+            '1991-2020 mean of the 30-day precipitation total ending on each month_day, per origin point (02-29 is never an end day); ' +
+            'rebuilt by {build:"weather-normals"} (P2f A4). Expires with analytics/ after 730 days: rebuild before 2028-11.',
+          tableType: 'EXTERNAL_TABLE',
+          parameters: { classification: 'parquet', ...weatherLineage, ingested_by: `brewline-${envName}-procurement-analytics`, baseline_period: '1991-2020' },
+          storageDescriptor: {
+            location: uri(NORMALS_PREFIX),
+            columns: [
+              { name: 'lot_id', type: 'string' },
+              { name: 'month_day', type: 'string' },
+              { name: 'normal_30d_mm', type: 'decimal(12,4)' },
+              { name: 'years', type: 'int' },
+            ],
             inputFormat: 'org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat',
             outputFormat: 'org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat',
             serdeInfo: { serializationLibrary: 'org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe' },

@@ -62,10 +62,44 @@ export interface CoffeeBlock {
   readonly attribution: string;
 }
 
+/** 基準表（A4）/ The 1991–2020 normals table. */
+export const NORMALS_TABLE = 'origin_precip_normals';
+export const NORMALS_PREFIX = `analytics/${NORMALS_TABLE}/`;
+/** 每點 365 個 `month_day`（2/29 不當結束日）× 30 年 / 365 month_days per point, 30 years each. */
+export const NORMALS_DAYS_PER_LOT = 365;
+export const NORMALS_YEARS = 30;
+/** 實際值：最後 30 個觀測日；最近 30 個日曆天少於 25 筆 → insufficient_data / Window and minimum observations. */
+export const WEATHER_WINDOW_DAYS = 30;
+export const WEATHER_MIN_OBS = 25;
+/** 基準 < 1 mm（乾季）→ 不算百分比，只給 mm 差 / Dry season: no percentage below 1 mm. */
+export const DRY_SEASON_MM = '1';
+
+/**
+ * 每個批次的天氣異常（A4，規格 §4）。數值是十進位字串（mm、% 都是 1 位小數）。
+ * Per-lot weather anomaly; decimal strings with one place.
+ */
+export type WeatherLot =
+  | {
+      readonly lot_id: string;
+      readonly status: 'ok';
+      readonly last_obs_date: string;
+      readonly precip_30d_mm: string;
+      readonly normal_30d_mm: string;
+      readonly diff_mm: string;
+      /** 基準 < 1 mm → null / null in the dry season. */
+      readonly anomaly_pct: string | null;
+    }
+  | { readonly lot_id: string; readonly status: 'insufficient_data'; readonly last_obs_date: string; readonly obs_in_30d: number }
+  | { readonly lot_id: string; readonly status: 'baseline_missing'; readonly last_obs_date: string }
+  | { readonly lot_id: string; readonly status: 'no_data' };
+
 export interface WeatherBlock {
-  readonly status: 'ok' | 'source_not_enabled' | 'baseline_missing';
+  /** 每個有資料的批次都沒有基準 → baseline_missing（A4 回補前、Prod 回補前）/ No lot has a baseline yet. */
+  readonly status: 'ok' | 'source_not_enabled' | 'baseline_missing' | 'no_data';
   readonly baseline: string;
   readonly attribution: string;
+  readonly window_days?: number;
+  readonly lots?: readonly WeatherLot[];
 }
 
 /**
