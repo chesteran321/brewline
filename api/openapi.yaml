@@ -974,10 +974,32 @@ components:
             attribution: { type: string }
         weather_anomaly:
           type: object
+          description: >-
+            產地降雨異常（P2f A4）：最後 30 個觀測日的合計對照 1991–2020 同一天的 30 天合計平均（2/29 對照 2/28）。
+            Precipitation anomaly: last-30-observation total vs the 1991–2020 normal for that day (02-29 uses 02-28).
           properties:
-            status: { type: string, enum: [ok, source_not_enabled, baseline_missing] }
+            status: { type: string, enum: [ok, source_not_enabled, baseline_missing, no_data] }
             baseline: { type: string }
             attribution: { type: string }
+            window_days: { type: integer }
+            lots:
+              type: array
+              items:
+                type: object
+                required: [lot_id, status]
+                properties:
+                  lot_id: { type: string }
+                  status: { type: string, enum: [ok, insufficient_data, baseline_missing, no_data] }
+                  last_obs_date: { type: string, format: date }
+                  precip_30d_mm: { type: string, pattern: '^\d+\.\d$', description: 1 位小數的十進位字串 / one-decimal string }
+                  normal_30d_mm: { type: string, pattern: '^\d+\.\d$' }
+                  diff_mm: { type: string, pattern: '^-?\d+\.\d$', description: 可為負 / may be negative }
+                  anomaly_pct:
+                    type: string
+                    pattern: '^-?\d+\.\d$'
+                    nullable: true
+                    description: (實際 − 基準) ÷ 基準 × 100，1 位小數，可為負；基準 < 1 mm（乾季）→ null / may be negative; null in the dry season
+                  obs_in_30d: { type: integer, description: 只有 insufficient_data（< 25）/ insufficient_data only }
         green_aging:
           type: object
           description: >-

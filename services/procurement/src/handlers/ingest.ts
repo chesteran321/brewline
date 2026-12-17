@@ -10,6 +10,8 @@ import { freshnessSql, judge, latestSnapshot } from '../freshness';
 import { CURATED_DATABASE, INJECTIONS, SOURCE_IDS, SourceId, curatedPrefix, isSourceId, utcDate } from '../model';
 import { gzipJsonl, quarantineKey, rawKey, sha256Hex } from '../raw-writer';
 import { SOURCES } from '../sources';
+import { BaselineLotsSchema, baselineKey, baselinePoint, baselineUrl, parseBaseline } from '../sources/open-meteo-baseline';
+import { OPEN_METEO_SOURCE_ID } from '../sources/open-meteo';
 
 /**
  * 採購資料擷取函數（P2e，規格 D1／D2／D5／D7／D8）。一個函數、每個來源一個排程，payload 決定做什麼：
@@ -21,6 +23,7 @@ import { SOURCES } from '../sources';
  * | `{source, backfill: true}` | 同上，但寫完整歷史（第一個快照用）|
  * | `{source, inject}` | **只有 Dev**（`ALLOW_TEST_HOOKS=true`）：用程式內的假回應，不連外部 |
  * | `{check: "freshness"}` | 每張表最新快照的最後觀測日 → 過期發 DataStale |
+ * | `{source: "open-meteo", baseline: {lots}}` | P2f A4：1991–2020 降雨基準回補（一次性、手動、每批 ≤ 4 點）→ raw/open-meteo-baseline/；任何錯誤都丟出 |
  *
  * - 預期失敗（格式錯誤、過期）：不丟錯，發事件 → ops-alerts（每次都通知）。
  * - 非預期失敗（HTTP 非 2xx、逾時、AWS 錯誤）：丟錯 → 非同步重試 2 次 → procurement-dlq → 告警。
@@ -32,6 +35,8 @@ export const logger = new Logger();
 const tracer = new Tracer();
 
 const FETCH_TIMEOUT_MS = 20_000;
+/** 回補一個點（30 年）的請求逾時；4 點 × 25 秒仍在函數逾時 120 秒內 / Per-point timeout for the 30-year request. */
+const BASELINE_FETCH_TIMEOUT_MS = 25_000;
 const ATHENA_POLL_MS = 1_000;
 const ATHENA_MAX_WAIT_MS = 60_000;
 
@@ -43,8 +48,11 @@ const EventSchema = z.union([
     now: z.string().datetime().optional(),
   }).strict(),
   z.object({ check: z.literal('freshness'), now: z.string().datetime().optional() }).strict(),
+  // A4：沒有 inject、now、backfill（一律真實資料、實際時鐘）/ No inject, now or backfill.
+  z.object({ source: z.literal('open-meteo'), baseline: z.object({ lots: BaselineLotsSchema }).strict() }).strict(),
 ]);
 export type IngestEvent = z.infer<typeof EventSchema>;
+type SourceEvent = Exclude<Extract<IngestEvent, { source: SourceId }>, { baseline: unknown }>;
 
 let s3: S3Client | undefined;
 let eb: EventBridgeClient | undefined;
@@ -77,7 +85,8 @@ const athenac = () => (athena ??= tracer.captureAWSv3Client(new AthenaClient({})
 export type IngestSummary =
   | { readonly outcome: 'raw'; readonly source: SourceId; readonly rows: number; readonly response: string; readonly injected: boolean }
   | { readonly outcome: 'quarantined'; readonly source: SourceId; readonly reason: string; readonly response: string; readonly injected: boolean }
-  | { readonly outcome: 'freshness'; readonly checked: number; readonly stale: number };
+  | { readonly outcome: 'freshness'; readonly checked: number; readonly stale: number }
+  | { readonly outcome: 'baseline'; readonly lots: readonly string[]; readonly rows: number };
 
 async function publish(entries: PutEventsRequestEntry[]): Promise<void> {
   if (entries.length === 0) return;
@@ -93,7 +102,43 @@ export function enabledSources(): SourceId[] {
   return list as SourceId[];
 }
 
-async function ingest(e: Extract<IngestEvent, { source: SourceId }>, now: Date, eventTime: Date): Promise<IngestSummary> {
+/**
+ * A4 回補：點依序處理，每點寫完才做下一點（中途失敗時，已完成的點保留；同一天重跑同一份回應會覆寫同一個鍵）。
+ * 非 2xx（含 429）→ 丟錯。手動以同步呼叫執行 → Lambda 不重試，不會連續打 Open-Meteo（規格 §4 風險）。
+ * Points are processed in order; HTTP errors (including 429) throw. Invoked synchronously, so Lambda does not retry.
+ */
+async function baseline(lots: readonly string[], now: Date): Promise<IngestSummary> {
+  if (!enabledSources().includes('open-meteo')) throw new Error('source open-meteo disabled in this environment');
+  const bucket = env('LAKE_BUCKET');
+  let rows = 0;
+  for (const lot of lots) {
+    const point = baselinePoint(lot);
+    const t0 = Date.now();
+    const res = await fetcher(baselineUrl(point), { signal: AbortSignal.timeout(BASELINE_FETCH_TIMEOUT_MS), headers: { accept: 'application/json' } });
+    if (!res.ok) throw new Error(`open-meteo baseline ${lot}: HTTP ${res.status}`);
+    const body = await res.text();
+    const fetchMs = Date.now() - t0;
+    const sha = sha256Hex(body);
+    const parsed = parseBaseline(body, point, now);
+    if (!parsed.ok) throw new Error(`open-meteo baseline ${lot}: ${parsed.reason}`);
+    await s3c().send(
+      new PutObjectCommand({
+        Bucket: bucket,
+        Key: baselineKey(lot, now, sha),
+        Body: gzipJsonl(parsed.rows),
+        ContentType: 'application/x-ndjson',
+        ContentEncoding: 'gzip',
+        Metadata: meta(OPEN_METEO_SOURCE_ID, sha),
+      }),
+    );
+    rows += parsed.rows.length;
+    // 量測用：耗時與回應大小（不記內容）/ For the M6 measurement: timing and size only.
+    logger.info('baseline point', { lot, rows: parsed.rows.length, response: sha.slice(0, 12), fetch_ms: fetchMs, bytes: body.length });
+  }
+  return { outcome: 'baseline', lots, rows };
+}
+
+async function ingest(e: SourceEvent, now: Date, eventTime: Date): Promise<IngestSummary> {
   // 這個環境沒有啟用的來源（例：Prod 在 IMF 書面確認前）→ 拒絕，不連外部、不寫任何東西。
   // Sources not enabled here (e.g. IMF in Prod before written confirmation) are rejected without any I/O.
   if (!enabledSources().includes(e.source)) throw new Error(`source ${e.source} disabled in this environment`);
@@ -182,6 +227,11 @@ export async function handler(event: unknown): Promise<IngestSummary> {
   const parsed = EventSchema.safeParse(event);
   if (!parsed.success) throw new Error('unsupported event');
   const e = parsed.data;
+  if ('baseline' in e) {
+    const summary = await baseline(e.baseline.lots, clock());
+    logger.info('procurement ingest', { ...summary, ms: Date.now() - started });
+    return summary;
+  }
   // `now` 只在 Dev 接受（M7 測試新鮮度）/ `now` is a Dev-only test hook.
   if (e.now !== undefined && !testHooksAllowed()) throw new Error('now override disabled in this environment');
   // `now` 只用於判斷（視窗、過期）；事件時間一律是實際時鐘（A1 M7 發現：信件曾顯示未來時間）。

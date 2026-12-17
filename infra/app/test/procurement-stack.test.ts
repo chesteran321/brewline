@@ -90,7 +90,10 @@ describe.each(['dev', 'prod'] as const)('ProcurementStack (%s)', (envName) => {
     expect(put.Condition).toEqual({ StringEquals: { 'events:source': 'brewline.data' } });
     // 反向：不能讀或刪 raw、不能寫 curated、沒有 DynamoDB、沒有萬用 s3:* / Negative.
     const rawStmts = statements(t, 'IngestRole').filter((s) => JSON.stringify(s.Resource).includes('/raw/'));
-    expect(rawStmts.flatMap((s) => ([] as string[]).concat(s.Action))).toEqual(['s3:PutObject']);
+    // WriteRaw＋A4 的 WriteBaseline，兩者都只有 PutObject / WriteRaw and the A4 WriteBaseline, PutObject only.
+    expect(rawStmts.map((s) => s.Sid).sort()).toEqual(['WriteBaseline', 'WriteRaw']);
+    expect([...new Set(rawStmts.flatMap((s) => ([] as string[]).concat(s.Action)))]).toEqual(['s3:PutObject']);
+    expect(JSON.stringify(rawStmts.find((s) => s.Sid === 'WriteBaseline')!.Resource)).toContain('/raw/open-meteo-baseline/*');
     const curStmts = statements(t, 'IngestRole').filter((s) => JSON.stringify(s.Resource).includes('/curated/'));
     expect(curStmts.flatMap((s) => ([] as string[]).concat(s.Action))).toEqual(['s3:GetObject']);
     expect(a.some((x) => x.startsWith('dynamodb:'))).toBe(false);
@@ -260,13 +263,15 @@ describe.each(['dev', 'prod'] as const)('ProcurementStack (%s)', (envName) => {
     expect(JSON.stringify(write.Resource)).not.toContain('*');
     // PutObject 只出現在 serving 鍵與 Athena 結果 / PutObject only on the serving key and Athena results.
     const puts = st.filter((x) => ([] as string[]).concat(x.Action).includes('s3:PutObject')).map((x) => x.Sid).sort();
-    expect(puts).toEqual(['ReadWriteResults', 'ServingReadWrite']);
+    // A4：基準表前綴（UNLOAD 以呼叫者權限寫入）/ A4: the normals prefix (UNLOAD writes with the caller's rights).
+    expect(puts).toEqual(['Normals', 'ReadWriteResults', 'ServingReadWrite']);
     // ListBucket 只為了讓不存在的前一份回 404：s3:prefix 完全等於這個鍵 / ListBucket only for a 404 on the serving key.
     expect(st.find((x) => x.Sid === 'ListServingKey')!.Condition).toEqual({ StringEquals: { 's3:prefix': SERVING_KEY } });
     for (const x of enabled) expect(r).toContain(`/curated/${curatedOf(x)}/*`);
-    expect(r).not.toContain('/raw/');
+    // raw 只有 A4 的 baseline 前綴（另一個測試逐條確認）/ Raw only for the A4 baseline prefix (checked in the A4 test).
+    expect(r.match(/\/raw\/[a-z-]+\//g)).toEqual(['/raw/open-meteo-baseline/']);
     expect(r).not.toContain('/quarantine/');
-    for (const forbidden of ['s3:DeleteObject', 'states:StartExecution', 'lambda:InvokeFunction', 's3:*', 'glue:CreateTable', 'glue:UpdateTable']) {
+    for (const forbidden of ['states:StartExecution', 'lambda:InvokeFunction', 's3:*', 'glue:CreateTable', 'glue:UpdateTable']) {
       expect(a).not.toContain(forbidden);
     }
     // A3：DynamoDB 只有 Query（允許）與 Scan（明確 Deny）/ DynamoDB: Query (allow) and Scan (explicit deny) only.
@@ -304,6 +309,38 @@ describe.each(['dev', 'prod'] as const)('ProcurementStack (%s)', (envName) => {
     expect(st.filter((x) => ([] as string[]).concat(x.Action).includes('events:PutEvents'))).toHaveLength(1);
   });
 
+  test('A4 weather: baseline raw table outside the curate prefix; normals Parquet table; analytics may delete only the normals prefix', () => {
+    const tables = Object.values(t.findResources('AWS::Glue::Table')).map((r) => r.Properties);
+    const raw = tables.find((x) => x.TableInput.Name === 'procurement_open_meteo_baseline')!;
+    expect(raw.DatabaseName).toBe('brewline_raw');
+    expect(raw.TableInput.StorageDescriptor.Location['Fn::Join'][1].at(-1)).toBe('/raw/open-meteo-baseline/');
+    expect(raw.TableInput.StorageDescriptor.Columns.every((c: { Type: string }) => c.Type === 'string')).toBe(true);
+    expect(raw.TableInput.Parameters).toMatchObject({ 'projection.enabled': 'true', source_id: 'DS-03', synthetic: 'false', ingested_by: `brewline-${envName}-procurement-ingest` });
+    const normals = tables.find((x) => x.TableInput.Name === 'origin_precip_normals')!;
+    expect(normals.DatabaseName).toBe('brewline_analytics');
+    expect(normals.TableInput.PartitionKeys).toBeUndefined();
+    expect(normals.TableInput.StorageDescriptor.Columns.map((c: { Name: string; Type: string }) => `${c.Name}:${c.Type}`)).toEqual([
+      'lot_id:string',
+      'month_day:string',
+      'normal_30d_mm:decimal(12,4)',
+      'years:int',
+    ]);
+    expect(normals.TableInput.Description).toContain('2028-11');
+    // curate 規則只比對 raw/<source>/dt= → raw/open-meteo-baseline/ 不會觸發 / The curate rule never matches the baseline prefix.
+    const keys = ruleNamed(t, `brewline-${envName}-procurement-raw`).EventPattern.detail.object.key as { prefix: string }[];
+    expect(keys.every((k) => !'raw/open-meteo-baseline/dt=2026-12-17/x'.startsWith(k.prefix))).toBe(true);
+
+    const st = statements(t, 'AnalyticsRole');
+    const del = st.filter((x) => ([] as string[]).concat(x.Action).includes('s3:DeleteObject'));
+    expect(del.map((x) => x.Sid)).toEqual(['Normals']);
+    expect(JSON.stringify(del[0]!.Resource)).toContain('/analytics/origin_precip_normals/*');
+    expect(JSON.stringify(st.find((x) => x.Sid === 'ReadBaseline')!.Resource)).toContain('/raw/open-meteo-baseline/*');
+    expect(st.find((x) => x.Sid === 'ListWeather')!.Condition).toEqual({ StringLike: { 's3:prefix': ['raw/open-meteo-baseline/*', 'analytics/origin_precip_normals/*'] } });
+    // raw 只讀得到 baseline，讀不到每日的 raw/open-meteo/ / Raw read is limited to the baseline prefix.
+    const rawReads = st.filter((x) => JSON.stringify(x.Resource).includes('/raw/'));
+    expect(rawReads.map((x) => x.Sid)).toEqual(['ReadBaseline']);
+  });
+
   test('GreenLotAging rule (A3): brewline bus, source brewline.procurement → ops topic text, DLQ = procurement-dlq', () => {
     const r = ruleNamed(t, `brewline-${envName}-green-lot-aging`);
     expect(r.EventBusName).toBeDefined();
@@ -338,12 +375,18 @@ describe.each(['dev', 'prod'] as const)('ProcurementStack (%s)', (envName) => {
   test('Glue tables: raw JSON (strings, malformed fails) and curated Parquet, projections, lineage properties (docs/12 §5)', () => {
     const tables = Object.values(t.findResources('AWS::Glue::Table')).map((x) => x.Properties);
     expect(tables.map((x) => `${x.DatabaseName}.${x.TableInput.Name}`).sort()).toEqual(
-      enabled.flatMap((x) => [`brewline_curated.${curatedOf(x)}`, `brewline_raw.${rawOf(x)}`]).sort(),
+      [
+        ...enabled.flatMap((x) => [`brewline_curated.${curatedOf(x)}`, `brewline_raw.${rawOf(x)}`]),
+        // A4（open-meteo 在兩個環境都啟用）/ A4 tables (open-meteo is enabled in both environments).
+        'brewline_analytics.origin_precip_normals',
+        'brewline_raw.procurement_open_meteo_baseline',
+      ].sort(),
     );
     for (const x of tables) {
       for (const k of ['source_id', 'source_url', 'license', 'attribution_text', 'ingested_by', 'synthetic']) expect(x.TableInput.Parameters[k]).toBeTruthy();
       expect(x.TableInput.Parameters.synthetic).toBe('false');
-      expect(x.TableInput.Parameters['projection.enabled']).toBe('true');
+      // 基準表（A4）沒有分區 → 沒有 projection / The A4 normals table has no partitions.
+      if (x.TableInput.Name !== 'origin_precip_normals') expect(x.TableInput.Parameters['projection.enabled']).toBe('true');
     }
     const raw = tables.find((x) => x.TableInput.Name === 'procurement_open_meteo')!;
     expect(raw.TableInput.StorageDescriptor.SerdeInfo.Parameters['ignore.malformed.json']).toBe('false');

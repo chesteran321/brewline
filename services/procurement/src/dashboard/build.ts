@@ -46,7 +46,7 @@ export function fromScaled(n: bigint): string {
 }
 
 /** 整數除法四捨五入（half up，遠離 0）/ Integer division rounded half away from zero. */
-function divRound(a: bigint, b: bigint): bigint {
+export function divRound(a: bigint, b: bigint): bigint {
   const q = a / b;
   const r = a % b;
   if (2n * (r < 0n ? -r : r) >= b) return q + (a < 0n ? -1n : 1n);
@@ -140,7 +140,10 @@ export function coffeeBlock(rows: readonly (readonly [string, string, string])[]
   return { status: 'ok', ...base, series };
 }
 
-/** 天氣異常區塊：A1 只標示狀態，基準表在 A4（D5）/ Weather block: status only until the baseline exists (A4). */
+/**
+ * 沒有傳入天氣區塊時的預設（A1／A2 的行為；A4 起 handler 一律用 `weather.ts` 的 `weatherAnomalyBlock` 傳入）。
+ * Fallback when no weather block is passed (the A4 handler always passes one).
+ */
 export function weatherBlock(enabled: boolean): WeatherBlock {
   const base = { baseline: BASELINE_PERIOD, attribution: SOURCES['open-meteo'].attribution };
   return { status: enabled ? 'baseline_missing' : 'source_not_enabled', ...base };
@@ -155,6 +158,8 @@ export interface DashboardInput {
   readonly coffeeRows?: readonly (readonly [string, string, string])[];
   /** A3：生豆老化（handler 一律提供）/ Green-lot aging (always provided by the handler from A3 on). */
   readonly greenAging?: GreenAgingBlock;
+  /** A4：天氣異常（handler 一律提供；放在這裡避免 build ↔ weather 循環 import）/ Weather block, built by the handler. */
+  readonly weather?: WeatherBlock;
 }
 
 export function buildDashboard(i: DashboardInput): Dashboard {
@@ -166,7 +171,7 @@ export function buildDashboard(i: DashboardInput): Dashboard {
     // 央行匯率在每個環境都啟用（P2e）；萬一沒有 → no_data / CBC FX is enabled everywhere; otherwise no_data.
     fx: fxBlock(on('cbc-fx') ? i.fxRows : undefined),
     coffee_price: coffeeBlock(i.coffeeRows, on('imf-pcps')),
-    weather_anomaly: weatherBlock(on('open-meteo')),
+    weather_anomaly: i.weather ?? weatherBlock(on('open-meteo')),
     ...(i.greenAging ? { green_aging: i.greenAging } : {}),
     sources: {
       fx_snapshot: i.snapshots['cbc-fx'] ?? null,

@@ -165,6 +165,21 @@ done
 check "raw table: malformed JSON fails" "$(aws glue get-table --database-name brewline_raw --name procurement_cbc_fx --region "$region" \
   --query 'Table.StorageDescriptor.SerdeInfo.Parameters."ignore.malformed.json"' --output text)" "false"
 
+# P2f A4：天氣基準（open-meteo 啟用的環境）/ Weather baseline tables where open-meteo is enabled.
+weather_on=false; for s in "${sources[@]}"; do [[ "$s" == open-meteo ]] && weather_on=true; done
+if $weather_on; then
+  gt=$(aws glue get-table --database-name brewline_raw --name procurement_open_meteo_baseline --region "$region" --query Table --output json)
+  check "baseline raw table location template" "$(jq -r '.Parameters."storage.location.template"' <<<"$gt")" "s3://${lake}/raw/open-meteo-baseline/dt=\${dt}/"
+  check "baseline raw table source_id" "$(jq -r .Parameters.source_id <<<"$gt")" "DS-03"
+  gt=$(aws glue get-table --database-name brewline_analytics --name origin_precip_normals --region "$region" --query Table --output json)
+  check "normals table location" "$(jq -r .StorageDescriptor.Location <<<"$gt")" "s3://${lake}/analytics/origin_precip_normals/"
+  check "normals table columns" "$(jq -c '[.StorageDescriptor.Columns[] | "\(.Name):\(.Type)"]' <<<"$gt")" '["lot_id:string","month_day:string","normal_30d_mm:decimal(12,4)","years:int"]'
+  check "normals table partitions" "$(jq -r '(.PartitionKeys // []) | length' <<<"$gt")" "0"
+  # curate 規則不會比對到 baseline 前綴 / The curate rule never matches the baseline prefix.
+  check "curate rule excludes raw/open-meteo-baseline/" "$(aws events describe-rule --name "brewline-${env_name}-procurement-raw" --region "$region" \
+    --query EventPattern --output text | jq -r '[.detail.object.key[].prefix | select("raw/open-meteo-baseline/dt=x" | startswith(.))] | length')" "0"
+fi
+
 # --- 8) 擷取角色：政策模擬 / Ingest role: policy simulation ---
 sim() {  # sim <role-arn> <action> <resource> [context-entries...]
   local role=$1 a=$2 res=$3; shift 3
@@ -181,6 +196,10 @@ check "Ingest PutEvents brewline.data"          "$(sim "$irole" events:PutEvents
 check "Ingest GetObject raw/ (neg)"             "$(sim "$irole" s3:GetObject "${lake_arn}/raw/cbc-fx/dt=2026-12-14/x")" "implicitDeny"
 check "Ingest DeleteObject raw/ (neg)"          "$(sim "$irole" s3:DeleteObject "${lake_arn}/raw/cbc-fx/dt=2026-12-14/x")" "implicitDeny"
 check "Ingest PutObject curated/ (neg)"         "$(sim "$irole" s3:PutObject "${lake_arn}/curated/fx_usd_twd_daily/snapshot=2026-12-14/x")" "implicitDeny"
+if $weather_on; then  # A4
+  check "Ingest PutObject raw/open-meteo-baseline/ (A4)" "$(sim "$irole" s3:PutObject "${lake_arn}/raw/open-meteo-baseline/dt=2026-12-17/L-2026-001-abc.jsonl.gz")" "allowed"
+  check "Ingest PutObject analytics/ normals (neg)"      "$(sim "$irole" s3:PutObject "${lake_arn}/analytics/origin_precip_normals/x.parquet")" "implicitDeny"
+fi
 check "Ingest PutObject raw/events/ (neg)"      "$(sim "$irole" s3:PutObject "${lake_arn}/raw/events/dt=2026-12-14/x")" "implicitDeny"
 check "Ingest Athena primary (neg)"             "$(sim "$irole" athena:StartQueryExecution "arn:aws:athena:${region}:${account}:workgroup/primary")" "implicitDeny"
 check "Ingest PutEvents other source (neg)"     "$(sim "$irole" events:PutEvents "$bus_arn" --context-entries "ContextKeyName=events:source,ContextKeyValues=brewline.ordering,ContextKeyType=string")" "implicitDeny"
@@ -267,6 +286,26 @@ check "Analytics GetItem SHIP# (neg, Query only)"      "$(sim "$arole" dynamodb:
 check "Analytics PutItem (neg)"                        "$(sim "$arole" dynamodb:PutItem "$table_arn" --context-entries "$(lk 'LOT#L-2026-004')")" "implicitDeny"
 check "Analytics Scan (neg)"                           "$(sim "$arole" dynamodb:Scan "$table_arn")" "explicitDeny"
 check "Analytics PutEvents brewline.data (neg)"        "$(sim "$arole" events:PutEvents "$bus_arn" --context-entries "$src_ctx")" "implicitDeny"
+
+# --- 9d) 天氣基準（P2f A4）：讀 raw baseline、基準表前綴可刪可寫，其他前綴都不行 ---
+# Weather normals: read the raw baseline; delete/write only under the normals prefix.
+if $weather_on; then
+  nobj="${lake_arn}/analytics/origin_precip_normals/20261217_x.parquet"
+  lsp() { echo "ContextKeyName=s3:prefix,ContextKeyValues=$1,ContextKeyType=string"; }
+  check "Analytics GetObject raw baseline"               "$(sim "$arole" s3:GetObject "${lake_arn}/raw/open-meteo-baseline/dt=2026-12-17/L-2026-001-abc.jsonl.gz")" "allowed"
+  check "Analytics PutObject normals"                    "$(sim "$arole" s3:PutObject "$nobj")" "allowed"
+  check "Analytics DeleteObject normals"                 "$(sim "$arole" s3:DeleteObject "$nobj")" "allowed"
+  check "Analytics ListBucket normals prefix"            "$(sim "$arole" s3:ListBucket "$lake_arn" --context-entries "$(lsp analytics/origin_precip_normals/)")" "allowed"
+  check "Analytics ListBucket baseline prefix"           "$(sim "$arole" s3:ListBucket "$lake_arn" --context-entries "$(lsp raw/open-meteo-baseline/dt=2026-12-17/)")" "allowed"
+  check "Analytics Glue GetTable normals"                "$(sim "$arole" glue:GetTable "arn:aws:glue:${region}:${account}:table/brewline_analytics/origin_precip_normals")" "allowed"
+  check "Analytics GetObject daily raw/open-meteo (neg)" "$(sim "$arole" s3:GetObject "${lake_arn}/raw/open-meteo/dt=2026-12-17/x")" "implicitDeny"
+  check "Analytics DeleteObject dashboard.json (neg)"    "$(sim "$arole" s3:DeleteObject "$serving")" "implicitDeny"
+  check "Analytics DeleteObject curated (neg)"           "$(sim "$arole" s3:DeleteObject "${lake_arn}/curated/origin_weather_daily/snapshot=2026-12-17/x")" "implicitDeny"
+  check "Analytics DeleteObject raw baseline (neg)"      "$(sim "$arole" s3:DeleteObject "${lake_arn}/raw/open-meteo-baseline/dt=2026-12-17/x")" "implicitDeny"
+  check "Analytics PutObject other analytics/ (neg)"     "$(sim "$arole" s3:PutObject "${lake_arn}/analytics/other/x.parquet")" "implicitDeny"
+  check "Analytics ListBucket raw/ (neg)"                "$(sim "$arole" s3:ListBucket "$lake_arn" --context-entries "$(lsp raw/open-meteo/)")" "implicitDeny"
+  check "Analytics Glue GetTable other analytics (neg)"  "$(sim "$arole" glue:GetTable "arn:aws:glue:${region}:${account}:table/brewline_analytics/other")" "implicitDeny"
+fi
 # 內容要 kms:Decrypt，唯讀角色沒有（verify-lake-stack.sh #19）→ 只看物件中繼資料；內容由單元測試與手動 M1 檢查。
 # Reading the content needs kms:Decrypt, which this role lacks: check metadata only (content: unit tests + manual M1).
 herr=$(aws s3api head-object --bucket "$lake" --key analytics/serving/procurement/dashboard.json --region "$region" --output json 2>&1) && hrc=0 || hrc=$?
