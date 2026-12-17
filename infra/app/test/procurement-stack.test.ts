@@ -335,7 +335,13 @@ describe.each(['dev', 'prod'] as const)('ProcurementStack (%s)', (envName) => {
     expect(del.map((x) => x.Sid)).toEqual(['Normals']);
     expect(JSON.stringify(del[0]!.Resource)).toContain('/analytics/origin_precip_normals/*');
     expect(JSON.stringify(st.find((x) => x.Sid === 'ReadBaseline')!.Resource)).toContain('/raw/open-meteo-baseline/*');
-    expect(st.find((x) => x.Sid === 'ListWeather')!.Condition).toEqual({ StringLike: { 's3:prefix': ['raw/open-meteo-baseline/*', 'analytics/origin_precip_normals/*'] } });
+    // 不帶斜線的根鍵：Athena UNLOAD 寫入前檢查目的地（2026-12-17 Dev M6 403）/ Root key Athena checks before UNLOAD.
+    expect(st.find((x) => x.Sid === 'ListWeather')!.Condition).toEqual({
+      StringLike: { 's3:prefix': ['raw/open-meteo-baseline/*', 'analytics/origin_precip_normals/*', 'analytics/origin_precip_normals'] },
+    });
+    const root = st.find((x) => x.Sid === 'NormalsRootCheck')!;
+    expect(root.Action).toBe('s3:GetObject');
+    expect(JSON.stringify(root.Resource)).toMatch(/\/analytics\/origin_precip_normals"/);
     // raw 只讀得到 baseline，讀不到每日的 raw/open-meteo/ / Raw read is limited to the baseline prefix.
     const rawReads = st.filter((x) => JSON.stringify(x.Resource).includes('/raw/'));
     expect(rawReads.map((x) => x.Sid)).toEqual(['ReadBaseline']);

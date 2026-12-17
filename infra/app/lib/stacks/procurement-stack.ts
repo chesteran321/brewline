@@ -154,6 +154,10 @@ export class ProcurementStack extends Stack {
     const weatherOn = enabled.includes('open-meteo');
     const baselineObjs = `${bucketArn}/${BASELINE_PREFIX}*`;
     const normalsObjs = `${bucketArn}/${NORMALS_PREFIX}*`;
+    // UNLOAD 寫入前，Athena 會檢查「不帶結尾斜線」的目的地鍵（analytics/origin_precip_normals）是否存在；
+    // curate 的目的地 snapshot=<dt>/ 在 curated/<表>/* 之下所以不受影響，基準表是表格根目錄才需要這一個鍵（2026-12-17 Dev M6 403）。
+    // Athena checks the destination key without its trailing slash before UNLOAD; the normals table writes to its root.
+    const normalsRoot = NORMALS_PREFIX.replace(/\/$/, '');
     const ingestStatements = [
       new iam.PolicyStatement({ sid: 'WriteRaw', actions: ['s3:PutObject'], resources: rawObjs }),
       // A4：回補只能寫這個前綴（不在 curate 規則的 raw/open-meteo/dt= 內）/ Backfill writes only here (outside the curate rule).
@@ -322,7 +326,7 @@ export class ProcurementStack extends Stack {
               sid: 'ListWeather',
               actions: ['s3:ListBucket'],
               resources: [bucketArn],
-              conditions: { StringLike: { 's3:prefix': [`${BASELINE_PREFIX}*`, `${NORMALS_PREFIX}*`] } },
+              conditions: { StringLike: { 's3:prefix': [`${BASELINE_PREFIX}*`, `${NORMALS_PREFIX}*`, normalsRoot] } },
             }),
             new iam.PolicyStatement({ sid: 'ReadBaseline', actions: ['s3:GetObject'], resources: [baselineObjs] }),
             new iam.PolicyStatement({
@@ -330,6 +334,8 @@ export class ProcurementStack extends Stack {
               actions: ['s3:GetObject', 's3:PutObject', 's3:DeleteObject', 's3:AbortMultipartUpload', 's3:ListMultipartUploadParts'],
               resources: [normalsObjs],
             }),
+            // 只讀（判斷目的地是否存在）；不能寫或刪這個鍵 / Read only, to let Athena check the destination.
+            new iam.PolicyStatement({ sid: 'NormalsRootCheck', actions: ['s3:GetObject'], resources: [`${bucketArn}/${normalsRoot}`] }),
           ]
         : []),
       new iam.PolicyStatement({

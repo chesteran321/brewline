@@ -299,6 +299,12 @@ if $weather_on; then
   check "Analytics DeleteObject normals"                 "$(sim "$arole" s3:DeleteObject "$nobj")" "allowed"
   check "Analytics ListBucket normals prefix"            "$(sim "$arole" s3:ListBucket "$lake_arn" --context-entries "$(lsp analytics/origin_precip_normals/)")" "allowed"
   check "Analytics ListBucket baseline prefix"           "$(sim "$arole" s3:ListBucket "$lake_arn" --context-entries "$(lsp raw/open-meteo-baseline/dt=2026-12-17/)")" "allowed"
+  # Athena UNLOAD 寫入前檢查不帶斜線的目的地鍵 / Athena checks the destination key without its trailing slash.
+  check "Analytics GetObject normals root key"           "$(sim "$arole" s3:GetObject "${lake_arn}/analytics/origin_precip_normals")" "allowed"
+  check "Analytics ListBucket normals root prefix"       "$(sim "$arole" s3:ListBucket "$lake_arn" --context-entries "$(lsp analytics/origin_precip_normals)")" "allowed"
+  check "Analytics PutObject normals root key (neg)"     "$(sim "$arole" s3:PutObject "${lake_arn}/analytics/origin_precip_normals")" "implicitDeny"
+  check "Analytics DeleteObject normals root key (neg)"  "$(sim "$arole" s3:DeleteObject "${lake_arn}/analytics/origin_precip_normals")" "implicitDeny"
+  check "Analytics GetObject analytics/origin_precip_normals_x (neg)" "$(sim "$arole" s3:GetObject "${lake_arn}/analytics/origin_precip_normals_x")" "implicitDeny"
   check "Analytics Glue GetTable normals"                "$(sim "$arole" glue:GetTable "arn:aws:glue:${region}:${account}:table/brewline_analytics/origin_precip_normals")" "allowed"
   check "Analytics GetObject daily raw/open-meteo (neg)" "$(sim "$arole" s3:GetObject "${lake_arn}/raw/open-meteo/dt=2026-12-17/x")" "implicitDeny"
   check "Analytics DeleteObject dashboard.json (neg)"    "$(sim "$arole" s3:DeleteObject "$serving")" "implicitDeny"
