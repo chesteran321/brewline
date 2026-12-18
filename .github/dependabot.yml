@@ -20,6 +20,24 @@ updates:
         dependency-type: development
         update-types: ["minor", "patch"]
 
+  # Landing zone（本機部署）/ Landing zone (local deploy only)
+  - package-ecosystem: npm
+    directory: /infra/landing-zone
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Asia/Taipei
+    open-pull-requests-limit: 5
+    ignore:
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+    groups:
+      aws-cdk:
+        patterns: ["aws-cdk", "aws-cdk-lib", "constructs", "cdk-nag"]
+      dev-tooling:
+        dependency-type: development
+        update-types: ["minor", "patch"]
+
   # Lambda 程式碼 / Lambda code (services/)
   - package-ecosystem: npm
     directory: /services
