@@ -117,7 +117,7 @@ BrewLine is a non-commercial AWS Solutions Architect portfolio: a B2B specialty-
 | 規則 | 模擬流量一律走公開 API（ADR-011），不直接寫 DynamoDB；預期沒達成就丟錯（觸發 `Errors` 告警），不用自訂指標 |
 | 模擬烘焙廠（ADR-031 D8，S2d） | `sim-roaster@example.com`（`simulator-roastery`，無租戶）；**同一個** run 函數（方案 A，共用 `run-errors` 告警）：每小時確認 90%、16 時排烘＋補貨、09 時烘焙（QR）、14 時出貨、出貨 2 天後完成（`services/simulator/src/roastery.ts`）；手動 `{"roastery": "<步驟>"}`；**告警已滿 10 個：新增要付費並修訂 ADR-030 D9，不要合併 DLQ** |
 
-### 資料湖、海運追蹤與採購 / Data lake, shipment tracking and procurement（ADR-032，status §10.21、§10.22、§10.24、§10.25）
+### 資料湖、海運追蹤與採購 / Data lake, shipment tracking and procurement（ADR-032，status §10.21、§10.22、§10.24–§10.26）
 
 | 項目 Item | 值 Value |
 |---|---|
@@ -130,6 +130,7 @@ BrewLine is a non-commercial AWS Solutions Architect portfolio: a B2B specialty-
 | 虛構識別碼 | 船 `SIMV-nn`／`Demo <鳥名>`、`BLDEMO…`、`D<nnn>E`、貨櫃 `DMQU`（備用 `XBWU`）；貨櫃號、訂艙號不進事件、公開頁、日誌 |
 | EDI（P2d，§10.24） | IFTSTA MIG：`docs/edi/iftsta-mig.md`（UNTDID D.24A、Rec 24 Rev. 6.1、SG5、只做報文層）；**目錄與代碼表檔不進 repo**（D.24A 授權不得修改後散布）；解析器 `brewline-<env>-shipment-edi-parser`（保留併發 1、預設 bus 規則只比對 `edi/inbound/`）→ 設備事件 `SHIP#…/EVT#…`＋標記 `EDIFILE#<sha256>`；壞檔 → `edi/quarantine/`＋`EdiParseFailed`（Streams 第 5 條過濾，**ESM 預設上限 5**）→ `ops-alerts`；模擬器 `positions` 段寫 `edi/inbound/`（只能寫這裡）；`edi.faults` Prod 全 0；**開始產生後不要改事件偏移量或比例**（同一時間窗內容會改變）；重新處理同一檔要先刪標記 |
 | 採購（P2e，§10.25） | `brewline-<env>-procurement`（module `procurement`；Prod 終止保護）：擷取函數 `brewline-<env>-procurement-ingest`（保留併發 1；`{source}`、`{source, backfill}`、`{check:"freshness"}`，Dev 另有 `inject`、`now`）→ `raw/<source>/dt=` JSONL → 預設 bus 規則 → `brewline-<env>-procurement-curate`（Standard、**沒有 Lambda**、SQL 寫死在定義，`lib/constructs/curate-workflow.ts`）→ DQ → `curated/<table>/snapshot=<dt>/`（UNLOAD）或 `quarantine/`＋`DataQualityFailed`（`source=brewline.data`，兩個角色在 bus 白名單）；**每環境啟用來源** config `procurement.sources`（Prod 在 IMF 書面確認前沒有 `imf-pcps`，**未啟用的來源沒有任何資源**）；成功＝最後狀態 `SnapshotWritten`（`Quarantined` 也是 SUCCEEDED）；告警每環境 13（**已達上限，P2f 不新增**）；**origins.json 座標確定後不要改**；新增來源：adapter（`services/procurement/src/sources/`）＋SQL（`sql.ts`）＋CDK 欄位＋排程＋驗證腳本 |
+| 採購消費端（P2f，§10.26） | `brewline-<env>-procurement-analytics`（保留併發 1，每日台北 18:10）→ **固定鍵** `analytics/serving/procurement/dashboard.json`（`schema 1`；不含任何貨運、租戶識別碼）；staff API `GET /admin/procurement/dashboard`、`POST /admin/procurement/landed-cost`（**只有 `brewline/admin`**，api stack，lake 先部署）；老化 `GreenLotAging`（`source=brewline.procurement`，analytics 角色在 bus 白名單；META 用 **Query** 不用 GetItem）；`now` 只在 Dev；天氣基準 `brewline_analytics.origin_precip_normals`（手動 `{build:"weather-normals"}`，回補 `{source:"open-meteo", baseline:{lots}}` **一次 1 點、同步呼叫**；UNLOAD 到表格根目錄需要 `NormalsRootCheck`）；**2028-11 前重建** |
 | 驗證 | 唯讀驗證角色**看不到 Lambda 環境變數的值**：驗證腳本檢查 IAM 政策模擬，環境變數只在看得到時判定 |
 
 ### Lambda 標準 / Lambda standard（ADR-023）
