@@ -4,15 +4,15 @@ import * as sns from 'aws-cdk-lib/aws-sns';
 import { AwsSolutionsChecks } from 'cdk-nag';
 import { applyStandardTags, RequiredTagsChecker } from '../lib/aspects/required-tags';
 import { ACCOUNTS, GLOBAL_REGION, PRIMARY_REGION } from '../lib/config';
+import { AccessAnalyzerStack } from '../lib/stacks/access-analyzer-stack';
 import { SecurityDetectionStack } from '../lib/stacks/security-detection-stack';
 
-function build(region: string, cspm: boolean, accessAnalyzer: boolean) {
+function build(region: string, cspm: boolean) {
   const app = new App();
   const stack = new SecurityDetectionStack(app, `test-${region}`, {
     env: { account: ACCOUNTS.security, region },
     terminationProtection: true,
     cspm,
-    accessAnalyzer,
   });
   applyStandardTags(app, { env: 'security', module: 'landing-zone' });
   RequiredTagsChecker.attach(app);
@@ -27,7 +27,7 @@ function topicStatements(template: Template): Statement[] {
 }
 
 describe('SecurityDetectionStack (ap-east-2)', () => {
-  const { stack, template } = build(PRIMARY_REGION, true, true);
+  const { stack, template } = build(PRIMARY_REGION, true);
 
   test('synth has no errors (cdk-nag, required tags); termination protection on', () => {
     expect(Annotations.fromStack(stack).findError('*', Match.anyValue())).toHaveLength(0);
@@ -89,9 +89,8 @@ describe('SecurityDetectionStack (ap-east-2)', () => {
     });
   });
 
-  test('organization external-access analyzer', () => {
-    template.resourceCountIs('AWS::AccessAnalyzer::Analyzer', 1);
-    template.hasResourceProperties('AWS::AccessAnalyzer::Analyzer', { AnalyzerName: 'brewline-org-external-access', Type: 'ORGANIZATION' });
+  test('no analyzer here (it lives in AccessAnalyzerStack)', () => {
+    template.resourceCountIs('AWS::AccessAnalyzer::Analyzer', 0);
   });
 
   test('no Lambda, no KMS key, no alarm (cost 0)', () => {
@@ -102,7 +101,7 @@ describe('SecurityDetectionStack (ap-east-2)', () => {
 });
 
 describe('SecurityDetectionStack (us-east-1)', () => {
-  const { stack, template } = build(GLOBAL_REGION, false, false);
+  const { stack, template } = build(GLOBAL_REGION, false);
 
   test('only topic + GuardDuty rule; no CSPM rule, no analyzer', () => {
     expect(Annotations.fromStack(stack).findError('*', Match.anyValue())).toHaveLength(0);
@@ -120,5 +119,36 @@ describe('RequiredTagsChecker', () => {
     new sns.Topic(stack, 'T');
     RequiredTagsChecker.attach(app);
     expect(Annotations.fromStack(stack).findError('*', Match.stringLikeRegexp('Missing required tags: project, env, module, owner'))).toHaveLength(1);
+  });
+});
+
+describe('AccessAnalyzerStack', () => {
+  const app = new App();
+  const stack = new AccessAnalyzerStack(app, 'test-aa', {
+    env: { account: ACCOUNTS.security, region: PRIMARY_REGION },
+    terminationProtection: true,
+  });
+  applyStandardTags(app, { env: 'security', module: 'landing-zone' });
+  RequiredTagsChecker.attach(app);
+  Validations.of(app).addPlugins(new AwsSolutionsChecks(app));
+  const template = Template.fromStack(stack);
+
+  test('only the organization external-access analyzer, Taipei, termination protection', () => {
+    expect(Annotations.fromStack(stack).findError('*', Match.anyValue())).toHaveLength(0);
+    expect(stack.region).toBe('ap-east-2');
+    expect(stack.terminationProtection).toBe(true);
+    expect(Object.keys(template.toJSON().Resources)).toHaveLength(1);
+    template.hasResourceProperties('AWS::AccessAnalyzer::Analyzer', { AnalyzerName: 'brewline-org-external-access', Type: 'ORGANIZATION' });
+  });
+
+  test('tags match the CLI-created analyzer (needed for a clean cdk import)', () => {
+    const [aa] = Object.values(template.findResources('AWS::AccessAnalyzer::Analyzer')) as Array<{ Properties: { Tags: Array<{ Key: string; Value: string }> } }>;
+    const tags = Object.fromEntries(aa!.Properties.Tags.map((t) => [t.Key, t.Value]));
+    expect(tags).toEqual({ project: 'brewline', env: 'security', module: 'landing-zone', owner: 'chester' });
+  });
+
+  test('explicit DeletionPolicy (required by CloudFormation resource import)', () => {
+    const [aa] = Object.values(template.findResources('AWS::AccessAnalyzer::Analyzer')) as Array<{ DeletionPolicy?: string }>;
+    expect(aa!.DeletionPolicy).toBe('Delete');
   });
 });
