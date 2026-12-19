@@ -1,6 +1,6 @@
 # Landing Zone 實際狀態 / Landing Zone As-Built Status
 
-> 狀態 Status：**P0、P1 完成；P2a 資料湖基礎、P2a-2 訂單事件、P2b 海運追蹤（訂艙、模擬航程、航程偵測）、P2b-spike aisstream（結論：不採用）、P2c 公開頁海運旅程完成**——CI/CD、共用資料基礎、訂貨模組 A1–A4、模擬器 S1、溯源 S2a–S2d、資料湖基礎 P2a 與訂單事件 P2a-2（§10.21）、海運追蹤 P2b-1／P2b-2（§10.22，ADR-032 補充 E1–E12；Dev 運行觀察 11-23～25 完成）、P2b-spike（§10.22，Dev 7 天，2026-12-03 結束並刪除）；FSBP 100%；ADR-008 定案（2026-12-03，§7–§9）、P2c 公開頁海運旅程（§10.23，TRC-F-004，2026-12-05）、**P2d IFTSTA 設備事件**（§10.24，解析器＋模擬產生器，Dev M0–M7、Prod P1 通過，2026-12-13；Prod 第一組完整序列 P2 待 12-25）、**P2e 採購分析資料管線**（§10.25，央行匯率、Open-Meteo 天氣、IMF 咖啡價格〔Prod 待 IMF 書面確認〕的擷取、curate、資料品質；自然排程 12-14／12-15 通過）、**P2f 採購分析消費端**（§10.26，每日預先計算的 `dashboard.json`＋staff 到岸成本 API、生豆老化通知、1991–2020 天氣異常；前端延後、關務署不做；2026-12-18 Dev、Prod 完成）/ P0, P1, P2a, P2a-2, P2b, the P2b-spike (aisstream not adopted), P2c, P2d (IFTSTA), P2e (procurement data pipeline) and P2f (procurement consumers) complete; ADR-008 accepted
+> 狀態 Status：**P0、P1 完成；P2a 資料湖基礎、P2a-2 訂單事件、P2b 海運追蹤（訂艙、模擬航程、航程偵測）、P2b-spike aisstream（結論：不採用）、P2c 公開頁海運旅程完成**——CI/CD、共用資料基礎、訂貨模組 A1–A4、模擬器 S1、溯源 S2a–S2d、資料湖基礎 P2a 與訂單事件 P2a-2（§10.21）、海運追蹤 P2b-1／P2b-2（§10.22，ADR-032 補充 E1–E12；Dev 運行觀察 11-23～25 完成）、P2b-spike（§10.22，Dev 7 天，2026-12-03 結束並刪除）；FSBP 100%；ADR-008 定案（2026-12-03，§7–§9）、P2c 公開頁海運旅程（§10.23，TRC-F-004，2026-12-05）、**P2d IFTSTA 設備事件**（§10.24，解析器＋模擬產生器，Dev M0–M7、Prod P1 通過，2026-12-13；Prod 第一組完整序列 P2 待 12-25）、**P2e 採購分析資料管線**（§10.25，央行匯率、Open-Meteo 天氣、IMF 咖啡價格〔Prod 待 IMF 書面確認〕的擷取、curate、資料品質；自然排程 12-14／12-15 通過）、**P2f 採購分析消費端**（§10.26，每日預先計算的 `dashboard.json`＋staff 到岸成本 API、生豆老化通知、1991–2020 天氣異常；前端延後、關務署不做；2026-12-18 Dev、Prod 完成）；**P3 進行中**：P3a 資安偵測通知（§10.27，`infra/landing-zone`、Security 帳號 GuardDuty／CSPM → Email、組織 Access Analyzer，2026-12-19）/ P0, P1, P2a, P2a-2, P2b, the P2b-spike (aisstream not adopted), P2c, P2d (IFTSTA), P2e (procurement data pipeline) and P2f (procurement consumers) complete; ADR-008 accepted; P3 in progress (P3a security detection)
 > 作者 Author：Chester Huang
 > **優先順序 Precedence：本文件記錄實際建置結果。與 `docs/00`–`docs/14`（v0.1 初稿）衝突時，以本文件為準。**
 > This document records what was actually built. Where it conflicts with the v0.1 drafts in `docs/00`–`docs/14`, this document wins.
@@ -321,6 +321,7 @@
 - 只開台北與 us-east-1；其他區域由 `scp-region-restrict` 從源頭阻擋。
 - **已知例外**：管理帳號 ap-east-2 偵測器由 `create-detector` 建立時套用預設值開啟了 EBS Malware Protection；成為成員後成員與委派管理員都無法停用（自動啟用「所有帳戶」時也無法取消關聯）。該帳號無 EC2，不會觸發掃描。於試用期決策點確認費用為 0。（**2026-11-20 補註**：盤點發現 BrewLine 之前的實驗留下一台停機、無 EBS 磁碟的 `ml-api-server`（t3.micro）及其 SG、IAM 角色＋instance profile、key pair、2 個 CloudWatch 告警，已依依賴順序全部清理；**自 2026-11-20 起管理帳號確實沒有 EC2**、台北與 us-east-1 告警 0 個、S3 bucket 0 個、台北 Glue 資料庫 0 個；預設 VPC 保留。教訓：停機的 instance 仍保留主要 ENI，只有 terminate 才刪除；清理前要整串盤點 instance、EBS、快照、AMI、EIP、profile、SG、key pair、告警、SNS；沒有在用但仍有權限的身分也是清理對象。）
 - 教訓：成員帳號要先調好偵測器功能再加入成員；加入後設定權移交委派管理員。
+- **通知（P3a，2026-12-19）**：Security 帳號 EventBridge 規則 `brewline-security-guardduty-high`（台北、us-east-1 各一）把嚴重度 ≥ 7 的發現（含成員帳號）寄到 Email（§10.27）。
 - 試用期：2026-11-09 起 30 天（每帳號每區域，約 12-09～10 結束）。
 - **試用期實測（2026-12-03，委派管理員 `get-usage-statistics`，過去 30 天預估，USD）**：台北 Management 0.004、Prod 0.21、Dev 0.34、Security 0.07（合計 0.62）；us-east-1 合計 0.13 → 每月約 **0.75**、每年約 **9**；沒有 EBS、Flow Logs、DNS 的計費用量。管理帳號 Cost Explorer 的 GuardDuty 只有 `FreeEventsAnalyzed` → **EBS Malware 例外費用為 0**。ADR-008 定案（§11）：範圍不變。
 
@@ -363,6 +364,7 @@
 | brewline-dev、Management | ❌ | — |
 
 - 不用 CIS：帳號基線項目已由 SCP、Identity Center 以預防性控制達成；FSBP 涵蓋本專案實際使用的 Serverless 服務。
+- **通知（P3a，2026-12-19）**：Security 帳號規則 `brewline-security-cspm-failed`（台北）：`FAILED`＋CRITICAL／HIGH＋`NEW`＋`ACTIVE` → Email（§10.27）。
 - 試用期：2026-11-09 起 30 天。
 
 **更正（2026-12-03）：Security 帳號的標準之前其實沒有停用**。試用期檢查時，Cost Explorer 顯示 Security 帳號每天約 32 次 `ComplianceCheck`（USD 0.001／次，每年約 11.5）→ `get-enabled-standards`：CIS v1.2.0 與 FSBP v1.0.0 都還在（`INCOMPLETE`）、`AutoEnableControls = true`，CloudWatch.1–14、Config.1 皆 FAILED。推測當初停用時被 `scp-baseline` 的 `ProtectSecurityServices`（拒絕 `securityhub:BatchDisableStandards`，§4.1）擋下，而且沒有讀回確認。`INCOMPLETE`＝標準仍啟用、只是部分控制項無法評估，不是「停用」。
@@ -432,6 +434,7 @@ OIDC provider：`token.actions.githubusercontent.com`，audience `sts.amazonaws.
 |---|---|---|---|
 | Dev | ap-east-2、us-east-1 | `CDKToolkit` | ✅ |
 | Prod | ap-east-2、us-east-1 | `CDKToolkit` | ✅ |
+| Security（P3a，2026-12-19） | ap-east-2、us-east-1 | `CDKToolkit`（版本 34；Dev／Prod 為 33） | ✅ |
 
 - Qualifier 預設 `hnb659fds`；每帳號 10 個 `cdk-hnb659fds-*` 角色。
 - `cfn-exec-role` 使用預設 AdministratorAccess（ADR-016），仍受 SCP 限制。
@@ -1278,6 +1281,45 @@ P2f 是採購分析的**消費端**：每日一個預先計算的 `dashboard.jso
 - **Prod 的時間是真的**：Dev ×24 早有到港，Prod 第一櫃要到 1 月 → `no_arrival_yet` 要查原始資料才能判定正確，不是改預期值。
 - CloudShell：函數名稱避開系統指令（`inv` 撞到 Python Invoke）；新分頁、閒置過期後定義全部消失 → 指令一律附完整定義。
 
+### 10.27 資安偵測 P3a：landing-zone app、Security 帳號通知、Access Analyzer / Security Detection P3a（P3，2026-12-19，PR #129、#136）
+
+P3 的第一步：新的 CDK app **`infra/landing-zone`** 管理組織層級資源（第一批是 Security 帳號的偵測通知）；工作負載 app `infra/app` 不變。**只通知、不自動處置**（P3 決定 2）。規劃與決定：Project `docs/session-notes/2026-12-19-p3-plan.md`（決定 1–7、Q1、Q2，全部 A）。
+
+| 項目 | 內容 |
+|---|---|
+| App | `infra/landing-zone`：獨立 package（aws-cdk-lib 2.278.0、CLI 2.1150.0、cdk-nag 3.1.0，版本對齊 `infra/app`）；`RequiredTagsChecker` 在本 package 另寫一份（不跨 package import，避免兩份 aws-cdk-lib）；標籤 `project=brewline`、`env=security`、`module=landing-zone`、`owner=chester`。**不進 Deploy**：PR checks 只跑 typecheck／test／synth（含 cdk-nag），部署由 Security 帳號 Admin 在 CloudShell `cdk deploy`（決定 3） |
+| Bootstrap | Security 帳號 ap-east-2、us-east-1 `CDKToolkit`（qualifier `hnb659fds`、**版本 34**，Dev／Prod 為 33）、終止保護；東京被 `scp-region-restrict`（`p-ru77otvs`）拒絕（反向） |
+| `brewline-security-detection`（ap-east-2，終止保護） | SNS `brewline-security-findings`（**不用 SSE**，Q1：Security 帳號沒有 CMK、`alias/aws/sns` 不能讓 EventBridge 發布；cdk-nag 3.1.0 已沒有 SNS 加密規則，所以沒有 acknowledge）；主題政策 3 條：`AllowPublishThroughSSLOnly`（Deny 非 TLS）、`AllowEventBridgeOfThisAccountToPublish`（`events.amazonaws.com`＋`aws:SourceAccount`）、`DenyPublishByNonServicePrincipals`（`aws:PrincipalIsAWSService=false` → **連 Admin 也不能偽造通知**）；規則目標用自訂 `IRuleTarget`（`targets.SnsTopic` 會另加一條無條件 Allow）。規則：`brewline-security-guardduty-high`（`GuardDuty Finding`、`detail.severity` numeric ≥ 7）、`brewline-security-cspm-failed`（`Security Hub Findings - Imported`；`Compliance.Status=FAILED`、`Severity.Label` CRITICAL／HIGH、`Workflow.Status=NEW`、`RecordState=ACTIVE`）；信件是 input transformer 的一行文字 |
+| `brewline-security-detection-use1`（us-east-1，終止保護） | 同名主題（同樣 3 條政策）＋ `brewline-security-guardduty-high`；SNS 目標必須同區域（V3），所以 us-east-1 另建主題，不跨區送到台北。CSPM 只在台北（§9），us-east-1 沒有 CSPM 規則 |
+| `brewline-security-access-analyzer`（ap-east-2，終止保護） | `brewline-org-external-access`（`ORGANIZATION`，外部存取；`DeletionPolicy: Delete`）。先由 CLI 建立，再 **`cdk import`** 納管（PR #136 拆成獨立 stack） |
+| 管理帳號前置（CLI） | 備份 `list-aws-service-access-for-organization`、`list-delegated-administrators` → `enable-aws-service-access access-analyzer.amazonaws.com` → `register-delegated-administrator 978684888186`（重複註冊 `AccountAlreadyRegisteredException`）→ 建立服務連結角色 `AWSServiceRoleForAccessAnalyzer`（見下方根因）。Security 帳號的委派服務：access-analyzer、guardduty、securityhub |
+| 訂閱 | 兩區各一個 Email 訂閱，**手動** CLI 訂閱並確認（`CONFIRMED`；地址不進 repo，同 §10.12） |
+| 費用 | EventBridge AWS 服務事件、Access Analyzer 外部存取、SNS Email（每月前 1,000 封）皆 0；bootstrap 的 S3／ECR 幾 KB；**每年約 USD 0** |
+
+**Access Analyzer 部署失敗與根因**（PR #129 → #136）：
+- 第一次 `cdk deploy brewline-security-detection`（當時分析器在這個 stack 裡）失敗：CloudFormation 回 `Analyzer with the same name already exists`（409），stack `ROLLBACK_COMPLETE`。CloudTrail 與 `list-analyzers`（Security、管理帳號）都證實**沒有**同名分析器 → 「CloudFormation 重試」「管理帳號已有分析器」兩個推測都撤回。
+- 改用 CLI `create-analyzer` 才看到真正原因：`Access Analyzer Service Linked Role is not in the organizational management account`。管理帳號 `iam create-service-linked-role --aws-service-name access-analyzer.amazonaws.com`（建立前 `NoSuchEntity`，建立後再建 `has been taken`）。**CloudFormation 把這個錯誤誤報成名稱衝突。**
+- CLI 建立過程：07:02:41Z、07:02:43Z 建立的分析器約 30 秒後**消失**（CloudTrail 沒有 `DeleteAnalyzer`，原因不明，未再重現）；07:03:18Z 原本當作「同名再建應失敗」的反向測試，因為前一個已消失，**反而建立了現存的分析器**（沒有標籤 → `tag-resource` 補 4 個）。約 12 分鐘後 `ACTIVE`（07:15:13Z）；之後同名再建 → `ConflictException`（真正的名稱衝突訊息）。
+- 失敗的 stack：確認資源全 `DELETE_COMPLETE`、分析器沒有 PhysicalResourceId → 關終止保護 → 刪除 stack；分析器不受影響。PR #136 把分析器拆到獨立 stack（偵測 stack 不再含分析器），再以 `--resource-mapping` 匯入：`IMPORT_COMPLETE`、drift `IN_SYNC`（兩次）、建立時間仍是 07:03:18Z（沒有被取代）。
+- 匯入後 `cdk diff` 剩 stack `Description` 與 `BootstrapVersion` 參數：匯入用的範本只含 `Resources`（`get-template` 讀回為 YAML），`cdk deploy`、`--force` 都是 `(no changes)` → 已知無害；下次這個 stack 有資源變更時會一起補上。
+
+已驗證（#129 `03fa983`，Deploy run `50416101188`；#136 `18f9a6d`，`50459787555`；兩個 Deploy 只部署工作負載 app，landing-zone 由 CloudShell 部署）：
+- 單元測試 12 項（主題無 KMS、政策 3 條且唯一 Allow 有條件、規則 pattern、沒有 Lambda／KMS／告警、us-east-1 只有 1 條規則、缺標籤反向、分析器 stack 單一資源／台北／終止保護／`DeletionPolicy`、標籤與 CLI 補的標籤相同）；突變檢查發現 cdk-nag 3.1.0 已沒有 `AwsSolutions-SNS2`（acknowledge 無效）→ 移除。CloudShell 在乾淨目錄 `18f9a6d` 重跑：typecheck、12 passed；`cdk diff` 兩個偵測 stack 全為新增、沒有分析器。
+- 讀回：兩區 stack `CREATE_COMPLETE`、終止保護、`KmsMasterKeyId` 無、政策 3 條、規則 `ENABLED`。
+- **反向（偽造通知）**：Security Admin 直接 `sns publish` 兩區 → `AuthorizationError … explicit deny in a resource-based policy`。
+- **GuardDuty（範例發現，先讀回嚴重度再判讀）**：Security 帳號台北 `Backdoor:EC2/C&CActivity.B!DNS` 8.0、`Policy:S3/BucketBlockPublicAccessDisabled` 2.0，us-east-1 Backdoor 8.0 → 收到 **2 封**（台北、us-east-1 各一）、2.0 沒有寄信。
+- **成員帳號（V2）**：`get-members` Dev、Prod 皆 `Enabled` → **Dev** 建立 Backdoor 範例（08:39:04Z）→ Security 帳號讀得到同一筆（`AccountId 610935435571`、8.0、`sample:true`）→ 收到 `account 610935435571` 的信。Prod 同為成員、未實測（不在 Prod 做測試）。
+- **CSPM**：Security 帳號 `batch-import-findings` 自訂 finding（`product/978684888186/default`，間隔 60 秒）：HIGH → 1 封、所有欄位都有值；LOW → 0；規則 `MatchedEvents 1`、`Invocations 1`、`FailedInvocations 0`；兩筆改 `ARCHIVED` 再匯入 → 不寄信、計數仍是 1。**未實測**：Prod 的 CSPM finding 是否在 Security 帳號產生事件（推論會，與 GuardDuty 同為委派管理員；等 Prod 出現真的 FAILED 控制項時確認）。
+- 清理：CSPM 2 筆 `ARCHIVED`；GuardDuty 範例發現 4 筆（台北 3、含 Dev 1；us-east-1 1）`archive-findings` → 逐筆讀 `Service.Archived = True`（委派管理員可以封存成員的發現）。
+
+教訓（P3a）：
+- **CloudFormation 的錯誤訊息不一定是真正原因**：同一個 API 用 CLI 直接呼叫，才拿到服務原始的錯誤。組織層級的服務（Access Analyzer `ORGANIZATION`）需要**管理帳號**有服務連結角色，委派管理員帳號有沒有都不夠。
+- **反向測試的前提要先成立**：「同名再建應失敗」的前提是同名分析器存在；前一個已消失，測試就變成真的建立。執行反向測試前先讀回前提。
+- **先讀回輸入，再判讀結果**：「Low 不收信」只有在那筆嚴重度真的 < 7 時才算數（讀回 2.0）；GuardDuty 範例發現的標題**沒有** `[SAMPLE]`，標記在 `Service.AdditionalInfo.Value`（一段 JSON **字串**，`{"sample":true}`），JMESPath 讀不到 `.Sample`。
+- **驗證封存要直接讀欄位**：封存後立刻用 `list-findings`＋`service.archived = false` 計數仍是原數量（篩選值格式或索引延遲，未確定），`get-findings` 逐筆讀 `Service.Archived` 都是 `True` → 用欄位判定，不用篩選條件計數。
+- **Security Hub 每次更新都會送出 `Imported` 事件**（包括封存）→ `RecordState`／`Workflow` 條件是必要的；GuardDuty 封存不改 `UpdatedAt`、不產生事件。
+- 匯入需要明確的 `DeletionPolicy`；匯入範本只含 `Resources`，之後的 `Description`／`BootstrapVersion` 差異不是 drift。
+
 ## 11. 新增與修訂的決策 / New & Revised ADRs
 
 | ADR | 標題 | 狀態 | 決策摘要 |
@@ -1463,7 +1505,11 @@ P2f 是採購分析的**消費端**：每日一個預先計算的 `dashboard.jso
 | 2027-01-03 前後 | P2f Prod 第一個 `green_aging.status ok`（L-2026-004 預計到港；之前 7 批 `no_arrival_yet` 屬正常；Prod Admin 只讀，§10.26） |
 | 2027-01-13 後 | docs/05 §8「連續 30 天排程無遺漏」檢查（央行 12-14、天氣 12-15、analytics 12-16 起算；查排程執行紀錄與 `procurement-dlq`） |
 | 2028-11 前 | 重建 `origin_precip_normals`（`analytics/` 730 天到期）；重建前把回補的單點逾時 25 → 45 秒、每批上限 4 → 2 點（12-18 Prod 實測 3.6–24.98 秒、逾時 1 次，§10.26）；或改為這個前綴的生命週期例外 |
-| P3 | 下一步待規劃；P2f 延後項目：採購前端（S1）、入庫實體與公斤數（D6 選項 C） |
+| P4 之後 | P2f 延後項目：採購前端（S1）、入庫實體與公斤數（D6 選項 C）（P3 決定 1） |
+| ✅ 2026-12-19 | P3 規劃定案（Project `docs/session-notes/2026-12-19-p3-plan.md`）；P3a 資安偵測（§10.27，PR #129、#136）：管理帳號 Access Analyzer 信任存取＋委派＋服務連結角色、Security 帳號 bootstrap、偵測 stack ×2、分析器匯入；GuardDuty（含 Dev 成員）、CSPM 正向／反向、Admin 偽造通知被擋 |
+| P3a 文件 PR 前 | 整理 Access Analyzer 現有 11 筆發現（外部存取：逐筆判斷是預期的跨帳號存取 → 封存規則附理由，或要修正） |
+| Prod 出現 FAILED 控制項時 | 確認 Prod 的 CSPM finding 會在 Security 帳號產生事件並寄信（§10.27 未實測項目） |
+| 下次 Access Analyzer stack 有資源變更時 | 確認 `cdk diff` 的 `Description`／`BootstrapVersion` 殘留差異一起消失（§10.27） |
 | ✅ 2026-11-23 | P2b-spike 前置：aisstream API key（本人以 GitHub 登入建立）存 Dev SSM SecureString `/brewline/dev/ais/api-key`（資料層 CMK、Standard、版本 1）；正向 Dev Admin 解密長度正確（不印值）；反向 Developer `--with-decryption` → `kms:Decrypt … no identity-based policy allows`（不解密看得到名稱） |
 | ✅ 2026-11-26 | Developer 許可集加 `AlarmsReadOnly`（`cloudwatch:DescribeAlarms`／`DescribeAlarmHistory`，台北限定，§3） |
 | ✅ 2026-11-23 | 管理帳號 Secrets Manager 的 USD 0.00003：18 個已啟用區域 secret 皆 0（含排定刪除）；費用全是 `APIRequest`（東京 3＋us-east-1 3 次），CloudTrail 顯示是 `resource-explorer-2` 的 `ListSecrets`（管理帳號有 Resource Explorer 索引，免費）→ 不需處理。附帶：Prod 台北每天 4 次 `ListSecrets` 來自 `configLambdaExecution`（FSBP `SecretsManager.*` 的 Config 定期規則），組織 11 月合計約 USD 0.00036 |
@@ -1473,8 +1519,8 @@ P2f 是採購分析的**消費端**：每日一個預先計算的 `dashboard.jso
 | ✅ 2026-11-18 | Dependabot 安全警示 2 筆（`minimatch` < 11.0.1，Moderate，只在測試／synth 工具鏈）：PR #63 以 npm `overrides` 升到 11.0.9；`aws-cdk-lib` 內部打包（bundleDependencies）的一份要等新版 → **2026-12-07 #96（aws-cdk-lib 2.278.0）把內部那份從 10.2.6 升到 11.0.9** |
 | ✅ 2026-11-17 | D7②：`scp-budget-lockdown` 加上 `cognito-idp:AdminInitiateAuth`，掛 Dev OU 實測後移除（§4.4） |
 | nodejs26.x GA 後（預計 2026-11 底） | 評估 Lambda 升級到 Node 26（本機、CI、`Runtime`），移除 `LATEST_RUNTIME_ACK`（ADR-023 修訂） |
-| P3 | OIDC 角色改由 `infra/landing-zone` app 管理（`cdk import`；先確認資源類型支援 import）（2026-11-19 由 P1 移到 P3 強化） |
-| P3 | Config 新增 SQS、Step Functions 等類型（若 Security Hub 需要） |
+| P3（PR 2） | OIDC 角色改由 `infra/landing-zone` app 管理（`cdk import`；V1 已確認 `AWS::IAM::OIDCProvider`、`AWS::IAM::Role` 支援匯入）（2026-11-19 由 P1 移到 P3 強化） |
+| P3（d） | Config 類型：Prod 已記錄 57 種、`Config.1` PASSED（§8、§9）→ 唯讀比對 FSBP 需要的類型（V6）後結案 |
 
 ---
 
