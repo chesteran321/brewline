@@ -44,6 +44,7 @@ jobs:
           cache: npm
           cache-dependency-path: |
             infra/app/package-lock.json
+            infra/landing-zone/package-lock.json
             services/package-lock.json
 
       # Lambda 程式碼（services/）：型別檢查與單元測試；cdk synth 打包時也需要它的 node_modules。
@@ -75,6 +76,24 @@ jobs:
         run: |
           npx cdk synth -c env=dev  -c commit=${{ github.sha }} --quiet
           npx cdk synth -c env=prod -c commit=${{ github.sha }} --quiet
+
+      # Landing zone（P3 決定 3）：CI 只做型別檢查、單元測試、synth；部署只由 SSO Admin 在本機執行。
+      # Landing zone: CI only typechecks, tests and synthesizes; only an SSO Admin deploys it, locally.
+      - name: Install (landing-zone)
+        working-directory: infra/landing-zone
+        run: npm ci
+
+      - name: Typecheck (landing-zone)
+        working-directory: infra/landing-zone
+        run: npm run typecheck
+
+      - name: Unit tests (landing-zone)
+        working-directory: infra/landing-zone
+        run: npm test
+
+      - name: Synth (landing-zone, cdk-nag)
+        working-directory: infra/landing-zone
+        run: npx cdk synth --quiet
 
       # 公開 repo：來自 fork 的 PR 拿不到 OIDC token，也不應該拿到，所以跳過 AWS 步驟。
       # Public repo: fork PRs get no OIDC token (by design), so AWS steps are skipped for them.

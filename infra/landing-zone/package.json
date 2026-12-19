@@ -1,0 +1,33 @@
+{
+  "name": "brewline-infra-landing-zone",
+  "version": "0.1.0",
+  "private": true,
+  "description": "BrewLine landing zone (org-level, local Admin deploy only; never deployed from CI)",
+  "scripts": {
+    "typecheck": "tsc",
+    "test": "jest",
+    "cdk": "cdk",
+    "synth": "cdk synth"
+  },
+  "devDependencies": {
+    "@swc/core": "^1.16.30",
+    "@swc/jest": "^0.2.39",
+    "@types/jest": "^30",
+    "@types/node": "^24.19.5",
+    "aws-cdk": "2.1150.0",
+    "jest": "^30",
+    "tsx": "^4.23.0",
+    "typescript": "~7.0.2"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.278.0",
+    "cdk-nag": "^3.1.0",
+    "constructs": "^10.5.0"
+  },
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "overrides": {
+    "minimatch": "^11.0.1"
+  }
+}
