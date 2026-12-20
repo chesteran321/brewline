@@ -1,5 +1,4 @@
 import { Stack, StackProps } from 'aws-cdk-lib';
-import * as accessanalyzer from 'aws-cdk-lib/aws-accessanalyzer';
 import * as events from 'aws-cdk-lib/aws-events';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as sns from 'aws-cdk-lib/aws-sns';
@@ -12,15 +11,11 @@ export interface SecurityDetectionStackProps extends StackProps {
    * Create the Security Hub CSPM rule. CSPM is delegated only in ap-east-2.
    */
   readonly cspm: boolean;
-  /**
-   * 建立組織層級外部存取分析器（P3 決定 2：只建在台北；IAM 角色是全域資源，一個區域就能分析）。
-   * Create the organization external-access analyzer (ap-east-2 only).
-   */
-  readonly accessAnalyzer: boolean;
 }
 
 /**
  * Security 帳號的偵測通知（P3 決定 2、3）：GuardDuty／CSPM 發現 → EventBridge → SNS → Email。
+ * 組織外部存取分析器在獨立的 `AccessAnalyzerStack`（原因見 access-analyzer-stack.ts）。
  * Security-account finding notifications: GuardDuty / CSPM findings → EventBridge → SNS → email.
  *
  * - 委派管理員架構：4 個帳號的發現都彙整到 Security 帳號，所以規則只建在這裡（status §7、§9）。
@@ -129,14 +124,5 @@ export class SecurityDetectionStack extends Stack {
       });
     }
 
-    // --- 4) Access Analyzer：組織層級外部存取（免費）/ organization external-access analyzer (free) ---
-    if (props.accessAnalyzer) {
-      // 前置：管理帳號先註冊 Security 為 access-analyzer.amazonaws.com 的委派管理員（一次性 CLI）。
-      // Prerequisite: the management account registers Security as delegated admin (one-time CLI).
-      new accessanalyzer.CfnAnalyzer(this, 'OrgExternalAccessAnalyzer', {
-        analyzerName: 'brewline-org-external-access',
-        type: 'ORGANIZATION',
-      });
-    }
   }
 }
