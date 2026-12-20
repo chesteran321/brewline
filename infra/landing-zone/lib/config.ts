@@ -29,3 +29,17 @@ export const GUARDDUTY_MIN_SEVERITY = 7;
 
 /** CSPM 通知的嚴重度標籤（P3 決定 2）/ CSPM severity labels that notify. */
 export const CSPM_SEVERITY_LABELS = ['CRITICAL', 'HIGH'] as const;
+
+/**
+ * GitHub Actions OIDC 角色（status §10.2）。Access Analyzer 封存規則**只**接受這幾個 ARN（2026-12-20 決定 A）：
+ * 新的 OIDC 角色不會被自動封存，要人看過（信任條件寫錯 → 任何 repo 都能扮演）。
+ * 2026-12-20 讀回：4 個角色都是 `StringEquals` `aud = sts.amazonaws.com` 與逐字比對的 `sub`。
+ * GitHub Actions OIDC roles (status §10.2). The analyzer archive rule accepts exactly these ARNs (decision A,
+ * 2026-12-20): a new OIDC role is never auto-archived and must be reviewed by a person.
+ */
+export const GITHUB_OIDC_ROLE_ARNS = [
+  `arn:aws:iam::${ACCOUNTS.dev}:role/gha-deploy-dev`,
+  `arn:aws:iam::${ACCOUNTS.dev}:role/gha-readonly`,
+  `arn:aws:iam::${ACCOUNTS.prod}:role/gha-deploy-prod`,
+  `arn:aws:iam::${ACCOUNTS.prod}:role/gha-readonly`,
+] as const;
