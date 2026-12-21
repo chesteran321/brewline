@@ -37,6 +37,20 @@ export const CSPM_SEVERITY_LABELS = ['CRITICAL', 'HIGH'] as const;
  * GitHub Actions OIDC roles (status §10.2). The analyzer archive rule accepts exactly these ARNs (decision A,
  * 2026-12-20): a new OIDC role is never auto-archived and must be reviewed by a person.
  */
+/**
+ * GitHub OIDC 的固定值（2026-12-21 讀回 Dev、Prod，兩邊相同；`sub` 格式見 status §10.2）。
+ * Fixed GitHub OIDC values (read back from Dev and Prod on 2026-12-21; identical in both).
+ */
+export const GITHUB_OIDC = {
+  host: 'token.actions.githubusercontent.com',
+  audience: 'sts.amazonaws.com',
+  thumbprints: ['ab9d0263244dd0326eb67015705a667e79cfe998'],
+  /** 帳號 ID 219534971、repo ID 1451431799（不可變 ID）/ immutable owner and repo IDs. */
+  subjectPrefix: 'repo:chesteran321@219534971/brewline@1451431799',
+  deploySubject: { dev: 'ref:refs/heads/main', prod: 'environment:production' },
+  readonlySubject: 'pull_request',
+} as const;
+
 export const GITHUB_OIDC_ROLE_ARNS = [
   `arn:aws:iam::${ACCOUNTS.dev}:role/gha-deploy-dev`,
   `arn:aws:iam::${ACCOUNTS.dev}:role/gha-readonly`,
