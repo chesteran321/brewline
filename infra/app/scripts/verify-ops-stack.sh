@@ -50,8 +50,11 @@ check "Alarms (brewline-${env_name}-*) within budget (1-14, ADR-030 D9 revised, 
 check "Alarms notifying the topic (ALARM + OK)" "$wired" "$total"
 
 # --- P3b：5xx 告警與總覽儀表板 / 5xx alarm and overview dashboard ---
+# Threshold 是浮點數（API 回 1.0；jq 1.7 保留原始寫法）→ 是整數值才轉成整數（§10.7 同一類，`ThrottlingRateLimit`）；
+# 不直接 floor：1.5 會被當成 1 而誤判通過。
+# Threshold comes back as 1.0 (jq 1.7 keeps the literal) → normalise only whole numbers (plain floor would pass 1.5).
 a5=$(jq -c --arg n "brewline-${env_name}-api-5xx" '[.MetricAlarms[] | select(.AlarmName == $n)
-  | [.Namespace, .MetricName, ([.Dimensions[].Name] | sort), .Statistic, .Period, .Threshold, .EvaluationPeriods, .DatapointsToAlarm, .ComparisonOperator, .TreatMissingData]]' <<<"$alarms")
+  | [.Namespace, .MetricName, ([.Dimensions[].Name] | sort), .Statistic, .Period, (.Threshold | if . == floor then floor else . end), .EvaluationPeriods, .DatapointsToAlarm, .ComparisonOperator, .TreatMissingData]]' <<<"$alarms")
 check "api-5xx alarm definition" "$a5" '[["AWS/ApiGateway","5xx",["ApiId"],"Sum",300,1,1,1,"GreaterThanOrEqualToThreshold","notBreaching"]]'
 api_id=$(aws ssm get-parameter --name "/brewline/${env_name}/api/endpoint" --region "$region" --query Parameter.Value --output text | sed -E 's#https://([^.]+)\..*#\1#')
 check "api-5xx alarm ApiId = this API" "$(jq -r --arg n "brewline-${env_name}-api-5xx" '.MetricAlarms[] | select(.AlarmName == $n) | .Dimensions[0].Value' <<<"$alarms")" "$api_id"
