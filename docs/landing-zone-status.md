@@ -1,6 +1,6 @@
 # Landing Zone 實際狀態 / Landing Zone As-Built Status
 
-> 狀態 Status：**P0、P1 完成；P2a 資料湖基礎、P2a-2 訂單事件、P2b 海運追蹤（訂艙、模擬航程、航程偵測）、P2b-spike aisstream（結論：不採用）、P2c 公開頁海運旅程完成**——CI/CD、共用資料基礎、訂貨模組 A1–A4、模擬器 S1、溯源 S2a–S2d、資料湖基礎 P2a 與訂單事件 P2a-2（§10.21）、海運追蹤 P2b-1／P2b-2（§10.22，ADR-032 補充 E1–E12；Dev 運行觀察 11-23～25 完成）、P2b-spike（§10.22，Dev 7 天，2026-12-03 結束並刪除）；FSBP 100%；ADR-008 定案（2026-12-03，§7–§9）、P2c 公開頁海運旅程（§10.23，TRC-F-004，2026-12-05）、**P2d IFTSTA 設備事件**（§10.24，解析器＋模擬產生器，Dev M0–M7、Prod P1 通過，2026-12-13；Prod 第一組完整序列 P2 待 12-25）、**P2e 採購分析資料管線**（§10.25，央行匯率、Open-Meteo 天氣、IMF 咖啡價格〔Prod 待 IMF 書面確認〕的擷取、curate、資料品質；自然排程 12-14／12-15 通過）、**P2f 採購分析消費端**（§10.26，每日預先計算的 `dashboard.json`＋staff 到岸成本 API、生豆老化通知、1991–2020 天氣異常；前端延後、關務署不做；2026-12-18 Dev、Prod 完成）；**P3 進行中**：P3a 資安偵測通知（§10.27，`infra/landing-zone`、Security 帳號 GuardDuty／CSPM → Email、組織 Access Analyzer，2026-12-19）/ P0, P1, P2a, P2a-2, P2b, the P2b-spike (aisstream not adopted), P2c, P2d (IFTSTA), P2e (procurement data pipeline) and P2f (procurement consumers) complete; ADR-008 accepted; P3 in progress (P3a security detection)
+> 狀態 Status：**P0、P1 完成；P2a 資料湖基礎、P2a-2 訂單事件、P2b 海運追蹤（訂艙、模擬航程、航程偵測）、P2b-spike aisstream（結論：不採用）、P2c 公開頁海運旅程完成**——CI/CD、共用資料基礎、訂貨模組 A1–A4、模擬器 S1、溯源 S2a–S2d、資料湖基礎 P2a 與訂單事件 P2a-2（§10.21）、海運追蹤 P2b-1／P2b-2（§10.22，ADR-032 補充 E1–E12；Dev 運行觀察 11-23～25 完成）、P2b-spike（§10.22，Dev 7 天，2026-12-03 結束並刪除）；FSBP 100%；ADR-008 定案（2026-12-03，§7–§9）、P2c 公開頁海運旅程（§10.23，TRC-F-004，2026-12-05）、**P2d IFTSTA 設備事件**（§10.24，解析器＋模擬產生器，Dev M0–M7、Prod P1 通過，2026-12-13；Prod 第一組完整序列 P2 待 12-25）、**P2e 採購分析資料管線**（§10.25，央行匯率、Open-Meteo 天氣、IMF 咖啡價格〔Prod 待 IMF 書面確認〕的擷取、curate、資料品質；自然排程 12-14／12-15 通過）、**P2f 採購分析消費端**（§10.26，每日預先計算的 `dashboard.json`＋staff 到岸成本 API、生豆老化通知、1991–2020 天氣異常；前端延後、關務署不做；2026-12-18 Dev、Prod 完成）；**P3 進行中**：P3a 資安偵測通知（§10.27，`infra/landing-zone`、Security 帳號 GuardDuty／CSPM → Email、組織 Access Analyzer，2026-12-19）、Access Analyzer 封存規則與 **P3c GitHub OIDC 匯入**（§10.28，2026-12-21）/ P0, P1, P2a, P2a-2, P2b, the P2b-spike (aisstream not adopted), P2c, P2d (IFTSTA), P2e (procurement data pipeline) and P2f (procurement consumers) complete; ADR-008 accepted; P3 in progress (P3a security detection, P3c OIDC import)
 > 作者 Author：Chester Huang
 > **優先順序 Precedence：本文件記錄實際建置結果。與 `docs/00`–`docs/14`（v0.1 初稿）衝突時，以本文件為準。**
 > This document records what was actually built. Where it conflicts with the v0.1 drafts in `docs/00`–`docs/14`, this document wins.
@@ -416,6 +416,8 @@
 ### 10.2 OIDC 角色
 
 OIDC provider：`token.actions.githubusercontent.com`，audience `sts.amazonaws.com`（Dev、Prod 各一個）。
+
+**2026-12-21 起由 `infra/landing-zone` 管理**（`brewline-<env>-github-oidc`，`cdk import`，全部 `Retain`，§10.28）；變更一律改 CDK 定義，不用 CLI 改角色。
 
 | 帳號 | 角色 | 信任 `sub` | 權限 |
 |---|---|---|---|
@@ -1320,6 +1322,45 @@ P3 的第一步：新的 CDK app **`infra/landing-zone`** 管理組織層級資�
 - **Security Hub 每次更新都會送出 `Imported` 事件**（包括封存）→ `RecordState`／`Workflow` 條件是必要的；GuardDuty 封存不改 `UpdatedAt`、不產生事件。
 - 匯入需要明確的 `DeletionPolicy`；匯入範本只含 `Resources`，之後的 `Description`／`BootstrapVersion` 差異不是 drift。
 
+### 10.28 P3a／P3c 收尾：Access Analyzer 封存規則、OIDC 匯入、依賴更新 / Analyzer Archive Rules, OIDC Import, Dependency Updates（P3，2026-12-19～21，PR #130、#131、#133–#135、#138、#139）
+
+**Access Analyzer 發現整理與封存規則**（#138 `5192175`，2026-12-20～21，決定 A）：
+- 12-20 讀回 14 筆 ACTIVE（12-19 的 11 筆＋管理帳號 3 筆，12-20 才產生）：Identity Center SAML 10、GitHub OIDC 4；沒有資源政策類的發現、`isPublic` 全部 false → **全部是預期的聯合身分存取，沒有要修正的設定**。
+- 發現的 `condition` 一律顯示 `{}` → 逐一讀回 4 個 OIDC 角色的信任政策：全部 `StringEquals` `aud = sts.amazonaws.com`＋逐字比對的 `sub`（＝§10.2）。**Access Analyzer 不顯示 `sub`／`aud` 條件**，所以放寬 `sub` 不會產生新發現 → 由 CDK 定義與單元測試把關（下方 OIDC 匯入）。
+- 規則寫進 CDK（分析器已匯入，用 CLI 建規則會 drift）：`identity-center-saml-roles`（`resource` 含 `:role/aws-reserved/sso.amazonaws.com/`＋`principal.Federated` 含 `:saml-provider/AWSSSO_`；這個路徑只有 Identity Center 能建立 → 新許可集自動封存）、`github-oidc-known-roles`（`resource` **逐一等於** 4 個 ARN＋GitHub OIDC 主體；新的 OIDC 角色留在 ACTIVE 由人檢查）。單元測試 4 項、突變 3 項。
+- 部署：`ArchiveRules` 就地更新（CloudFormation：No interruption），分析器建立時間仍是 12-19 07:03:18Z、drift `IN_SYNC`；**CloudFormation 建立的封存規則不會套用到既有發現**（主控台建立才會）→ `apply-archive-rule` ×2 → `ARCHIVED 14`（只改發現狀態，不造成 drift）。
+- 反向：Security 帳號暫時建立無權限的測試角色 → 約 1.5 分鐘出現發現、狀態 **`ACTIVE`**（兩條規則都不符合）→ 刪除角色 → 約 3 分鐘 `RESOLVED`。信任政策直接寫範例帳號 `111122223333` 會被 IAM 拒絕（`Invalid principal`：IAM 驗證主體帳號存在）→ 改用主體 `*`＋條件 `aws:PrincipalAccount = 111122223333`（條件值不驗證、沒有人能扮演）。
+
+**GitHub OIDC 匯入**（P3 PR 2，#139 `d13ac34`，2026-12-21，Dev → Prod）：
+
+| 項目 | 內容 |
+|---|---|
+| Stack | `brewline-dev-github-oidc`（Dev）、`brewline-prod-github-oidc`（Prod），`infra/landing-zone`、ap-east-2、終止保護；SSO Admin 在各帳號 CloudShell 操作（CI 不管理自己的身分） |
+| 資源 | L1 `CfnOIDCProvider`＋`CfnRole` ×2（`gha-deploy-<env>`、`gha-readonly`，內嵌政策 `assume-cdk-roles`／`assume-cdk-lookup`）；沒有 Lambda（L2 provider 會多一個 custom resource）；**全部 `DeletionPolicy: Retain`** |
+| 定義 | 逐字等於 12-21 讀回（`test/fixtures/oidc-readback-{dev,prod}.json`）：Path `/`、1 小時、`StringEquals` `aud`／`sub`、Federated 寫字串 ARN、thumbprint `ab9d0263…e998`；唯一刻意差異是補 `env`、`module` 標籤（現況只有 `project`、`owner`，決定 A） |
+| 測試 | 17 項（定義＝讀回、只有 `StringEquals`、`sub` 沒有 `*`、全部 Retain、Dev／Prod 只差帳號、deploy 角色名稱、deploy `sub`、`env`）；突變 6 項皆失敗（權限放寬成 `cdk-*` 由 cdk-nag 的 acknowledge ID 對不上擋下） |
+| 匯入 | `cdk import --resource-mapping`（不存在的 stack 也可以：IMPORT change set，不呼叫 Create）→ `IMPORT_COMPLETE`、角色建立時間仍是 2026-11-10、終止保護 `True` |
+| 標籤 | 匯入時 CloudFormation 顯示「Apply stack-level tags to imported resource if applicable」，但**沒有**套用；drift 只有 `REMOVE /Tags/{0,1}`（`env`、`module`）。Dev 嘗試 `cdk deploy` → 沒有變更（匯入的範本已含 4 個標籤，CloudFormation 只比對範本，**不修正 drift**）→ 改用 `iam tag-role`／`tag-open-id-connect-provider` 只補這 2 個標籤 → drift `IN_SYNC`（Prod 直接用 CLI） |
+| CI | 重跑 #139 的 `checks` → `assumed-role/gha-readonly/gha-pr-139`、`cdk diff` 正常；`gha-deploy-<env>` 由下一次合併的 Deploy 確認 |
+
+- 匯入後 `cdk diff` 仍顯示 `BootstrapVersion` 參數（匯入範本只含 `Resources`）→ 這兩個 stack 下一次有真正的資源變更時會一起補上（與分析器 stack 同）。
+
+**依賴更新**（2026-12-19～20，一次合併、部署一個）：
+- #130（landing-zone aws-cdk-lib 2.279.0）：同目錄範本比對只有 use1 的 `AWS::CDK::Metadata`；CloudShell `cdk diff` 三個 Security stack 無新差異 → 不部署。#132 內容相同，由 Dependabot 關閉。
+- #131（infra/app aws-cdk-lib 2.279.0）：`OrderTimeout/StateMachine/Role` 信任政策少了 `aws:SourceAccount`（CDK #39562 修正跨帳號憑證；`aws:SourceArn` 仍含帳號 ID，防混淆代理人的效果不變）→ 接受（A）。Dev 部署後 smoke 觸發的 2 筆、Prod 角色更新後 3 筆逾時工作流執行皆 `SUCCEEDED`（Task 在 Wait 之後才扮演角色 → 依 `stopDate` 判斷用的是新政策）。`trace` 的 CloudFront Mapping 多了 `aws-eusc` 分區：CloudFormation 視為沒有變更（`no changes`），**之後每次 `cdk diff` 都會顯示**，無害。
+- #133、#135（`@swc/core`、`tsx`）：範本與打包內容相同（#135 連 asset 雜湊都不變：雜湊依打包輸出計算）。
+- #134（aws-sdk 3.1191.0）：40 個 Lambda 只有程式碼變更（雜湊正規化後範本差異 0）；Dev／Prod 部署後 16–19 時 4 輪模擬器違規 0、告警 13 OK 無變化、ERROR 0、DLQ 0。
+
+教訓（P3a／P3c 收尾）：
+- **CloudFormation 部署只比對範本，不修正 drift**；匯入後若實際狀態與範本不同，要手動把資源修成範本的樣子，或讓範本產生變化。修正前先看 `PropertyDifferences`，只有中繼資料（標籤）才用 CLI 直接修；信任政策或權限的 drift 要先查原因。
+- **工具的過程訊息也是證據**：匯入時「Apply stack-level tags」讓我以為標籤已補上（資源顯示 `UPDATE_COMPLETE`），讀回才知道沒有 → 預期與狀態不符時先讀回，再改計畫。
+- **同一個功能、不同建立方式，行為可能不同**：封存規則由主控台建立會套用既有發現，由 API／CloudFormation 建立不會。
+- **IAM 寫入時會解析主體**（帳號、角色、使用者必須存在），條件值只是字串 → 反向測試的「不存在的外部帳號」要放在條件裡。
+- **依賴升級要比對範本，不只看 CI**：#131 的信任政策變更沒有任何測試或驗證腳本檢查，是同目錄範本比對找到的。
+- **還原突變用檔案副本，不用 `git checkout`**（會連同尚未 commit 的正確修改一起丟掉）。
+- **新寫的查詢先確認欄位結構**：模擬器摘要的 `roastery` 是步驟陣列（違規在每一步的 `violations`），`created` 在 `outcomes.created`；以「有違規就丟錯 → ERROR 日誌與告警」交叉確認後再判讀。
+- CloudShell 家目錄只有 1 GB：每份 `infra/landing-zone` clone 約 355 MB → 用完要刪；`npm ci` 失敗時 `npx cdk` 會嘗試下載**名稱相同的別的套件**（`cdk`，不是 `aws-cdk`）→ 一律 `npx --no-install`，`npm ci` 失敗就停止。
+
 ## 11. 新增與修訂的決策 / New & Revised ADRs
 
 | ADR | 標題 | 狀態 | 決策摘要 |
@@ -1507,9 +1548,12 @@ P3 的第一步：新的 CDK app **`infra/landing-zone`** 管理組織層級資�
 | 2028-11 前 | 重建 `origin_precip_normals`（`analytics/` 730 天到期）；重建前把回補的單點逾時 25 → 45 秒、每批上限 4 → 2 點（12-18 Prod 實測 3.6–24.98 秒、逾時 1 次，§10.26）；或改為這個前綴的生命週期例外 |
 | P4 之後 | P2f 延後項目：採購前端（S1）、入庫實體與公斤數（D6 選項 C）（P3 決定 1） |
 | ✅ 2026-12-19 | P3 規劃定案（Project `docs/session-notes/2026-12-19-p3-plan.md`）；P3a 資安偵測（§10.27，PR #129、#136）：管理帳號 Access Analyzer 信任存取＋委派＋服務連結角色、Security 帳號 bootstrap、偵測 stack ×2、分析器匯入；GuardDuty（含 Dev 成員）、CSPM 正向／反向、Admin 偽造通知被擋 |
-| P3a 文件 PR 前 | 整理 Access Analyzer 現有 11 筆發現（外部存取：逐筆判斷是預期的跨帳號存取 → 封存規則附理由，或要修正） |
+| ✅ 2026-12-21 | Access Analyzer 14 筆發現整理：全部是預期的聯合身分存取 → 封存規則（#138）＋`apply-archive-rule` → `ARCHIVED 14`；反向測試角色 `ACTIVE` → 刪除後 `RESOLVED`（§10.28） |
+| ✅ 2026-12-21 | P3 PR 2：Dev、Prod GitHub OIDC provider＋角色 `cdk import`（#139），CLI 補 `env`／`module` 標籤 → drift `IN_SYNC`；CI `gha-readonly` 重跑成功（§10.28） |
+| 下一次合併到 main | 確認 Deploy 的 `gha-deploy-dev`、`gha-deploy-prod`（核准後）在匯入後仍可扮演（§10.28） |
+| ✅ 2026-12-20 | Dependabot #130–#135（#132 由 Dependabot 關閉）：#131 接受 `OrderTimeout` 角色信任政策移除 `aws:SourceAccount`；`trace` 的 `aws-eusc` Mapping 之後每次 diff 都會顯示（無害，§10.28） |
 | Prod 出現 FAILED 控制項時 | 確認 Prod 的 CSPM finding 會在 Security 帳號產生事件並寄信（§10.27 未實測項目） |
-| 下次 Access Analyzer stack 有資源變更時 | 確認 `cdk diff` 的 `Description`／`BootstrapVersion` 殘留差異一起消失（§10.27） |
+| 下次 Security 帳號 CloudShell 操作時 | `cdk diff brewline-security-access-analyzer` 確認 #138 部署後 `Description`／`BootstrapVersion` 殘留已消失（§10.27、§10.28）；OIDC 兩個 stack 的 `BootstrapVersion` 殘留在下一次資源變更時補上 |
 | ✅ 2026-11-23 | P2b-spike 前置：aisstream API key（本人以 GitHub 登入建立）存 Dev SSM SecureString `/brewline/dev/ais/api-key`（資料層 CMK、Standard、版本 1）；正向 Dev Admin 解密長度正確（不印值）；反向 Developer `--with-decryption` → `kms:Decrypt … no identity-based policy allows`（不解密看得到名稱） |
 | ✅ 2026-11-26 | Developer 許可集加 `AlarmsReadOnly`（`cloudwatch:DescribeAlarms`／`DescribeAlarmHistory`，台北限定，§3） |
 | ✅ 2026-11-23 | 管理帳號 Secrets Manager 的 USD 0.00003：18 個已啟用區域 secret 皆 0（含排定刪除）；費用全是 `APIRequest`（東京 3＋us-east-1 3 次），CloudTrail 顯示是 `resource-explorer-2` 的 `ListSecrets`（管理帳號有 Resource Explorer 索引，免費）→ 不需處理。附帶：Prod 台北每天 4 次 `ListSecrets` 來自 `configLambdaExecution`（FSBP `SecretsManager.*` 的 Config 定期規則），組織 11 月合計約 USD 0.00036 |
@@ -1519,7 +1563,6 @@ P3 的第一步：新的 CDK app **`infra/landing-zone`** 管理組織層級資�
 | ✅ 2026-11-18 | Dependabot 安全警示 2 筆（`minimatch` < 11.0.1，Moderate，只在測試／synth 工具鏈）：PR #63 以 npm `overrides` 升到 11.0.9；`aws-cdk-lib` 內部打包（bundleDependencies）的一份要等新版 → **2026-12-07 #96（aws-cdk-lib 2.278.0）把內部那份從 10.2.6 升到 11.0.9** |
 | ✅ 2026-11-17 | D7②：`scp-budget-lockdown` 加上 `cognito-idp:AdminInitiateAuth`，掛 Dev OU 實測後移除（§4.4） |
 | nodejs26.x GA 後（預計 2026-11 底） | 評估 Lambda 升級到 Node 26（本機、CI、`Runtime`），移除 `LATEST_RUNTIME_ACK`（ADR-023 修訂） |
-| P3（PR 2） | OIDC 角色改由 `infra/landing-zone` app 管理（`cdk import`；V1 已確認 `AWS::IAM::OIDCProvider`、`AWS::IAM::Role` 支援匯入）（2026-11-19 由 P1 移到 P3 強化） |
 | P3（d） | Config 類型：Prod 已記錄 57 種、`Config.1` PASSED（§8、§9）→ 唯讀比對 FSBP 需要的類型（V6）後結案 |
 
 ---
