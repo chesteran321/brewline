@@ -843,6 +843,7 @@ GSI1（2026-11-12，訂貨 A1a，PR #13、#16）：
 - **事件標記**：bus 日誌 `synthetic IS TRUE` 只有 1 筆 `OrderCreated CREATED`（重播不產生事件）；10 分鐘後多 1 筆 `OrderStatusChanged CANCELLED`——逾時工作流（`system:timeout`）取消的訂單也帶 `synthetic`，因為事件 detail 來自 Streams 的 NewImage，標記屬於訂單本身。
 - **排程**：18:05 由 Scheduler 觸發 → `hour 18`、`planned 1`、`created 1`；19:05 → `planned 0`、沒有下單（反向）；20 時以後沒有執行（反向，cron `8-19`）；DLQ 0。
 - **Dev、Prod 都是 `running`**（2026-11-18 起；Dev 每天 2–6 筆、Prod 5–40 筆）。
+- **30 天逐日比對（2026-12-21 P3，Prod Admin，docs/07 §8）**：dry-run 11-21～12-20 計畫 650 筆 vs Athena `brewline_raw.order_events`（`OrderCreated`、`synthetic = true`、依 `occurred_at` 台北日期）604 筆：0 天多於計畫、0 天重複事件（`count(*)`＝`count(DISTINCT order_id)`）。Logs Insights（`simulated hour`，29 天，11-22 起）：每天 12 輪、計畫＝`planned`、`created`＝Athena、`created + skipped_no_stock + insufficient_stock = planned`（594＋42＋4＝640）、`key_conflict`／`violation` 0 → 差額全部是缺貨（16 時才補貨）。教訓：兩次失準都在檢查程式本身——CLI JMESPath＋`--output text` 取不到 Insights 的巢狀 `field`／`value`（232 行 `None`）→ 改用 `jq`；`join` 後 awk 欄位編號漏算雜湊欄 → 全部 `CHECK`（其中一天因數字巧合顯示 `OK`）。
 
 教訓 / Lessons：
 - 驗證腳本也會有 bug：唯讀角色讀不到 Lambda 環境變數的值（#56，§10.14 #8 再犯一次）、寫死的告警總數（#58）。兩次都是「系統正常、驗證失敗」，管線因此跳過 Prod，沒有讓問題上線。驗證要檢查**不變條件**（全部接上、在上限內、只允許這些），不檢查某個時間點的數量或看不到的值。
@@ -1588,6 +1589,7 @@ P3 決定 4 的實作；PR3 決定 1–3 皆 A（Project `docs/session-notes/202
 | ✅ 2026-12-21 | 匯入後 Deploy 的 `gha-deploy-dev`、`gha-deploy-prod` 實際扮演成功：#140 run `50717556393`、#143 run `50739035060`（§10.28、§10.29） |
 | ✅ 2026-12-21 | P3b 可觀測性（§10.29，PR #142、#143）：每環境儀表板＋API 5xx 告警；Dev／Prod 0 ❌；Dev 通知正向／反向；儀表板組織 2 個 |
 | ✅ 2026-12-21 | docs/04 驗收補測（Dev）：WAF 速率規則實際封鎖、400 個亂數 token 同一個 404（§10.19）；10,000 次的驗收改為「門檻以上的探測」（同一 IP 送 10,000 次會被規則擋下，原條件做不到） |
+| ✅ 2026-12-21 | docs/07 季節性驗收改為「實際＝dry-run 計畫」逐日比對並實測（Prod 30 天，§10.16） |
 | 2026-12-22 後 | Cost Explorer（管理帳號 BillingViewer）：`DashboardsUsageHour-Basic` 金額 0；`AlarmMonitorUsage` 隨告警 28 個增加（§5、§10.29） |
 | ✅ 2026-12-20 | Dependabot #130–#135（#132 由 Dependabot 關閉）：#131 接受 `OrderTimeout` 角色信任政策移除 `aws:SourceAccount`；`trace` 的 `aws-eusc` Mapping 之後每次 diff 都會顯示（無害，§10.28） |
 | Prod 出現 FAILED 控制項時 | 確認 Prod 的 CSPM finding 會在 Security 帳號產生事件並寄信（§10.27 未實測項目） |

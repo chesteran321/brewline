@@ -3,7 +3,7 @@
 > 需求前綴 Prefix：SIM｜優先階段 Phase：P1
 > 相關文件 Related：[03 訂貨](03-module-ordering.md)｜[06 海運追蹤](06-module-shipment-tracking.md)｜[12 資料治理](12-data-governance.md)
 >
-> **實作狀態 Status**：依 ADR-030 D1 分階段實作——S1 租戶＋訂單＋重複下單（2026-11-17～18，[status §10.16](landing-zone-status.md)）；S2 模擬烘焙廠（2026-11-19，§10.20，ADR-031 D8）；S3＝P2 的位置（§10.22）與 IFTSTA（§10.24）。Dev、Prod 都是 `running`（2026-11-18 起）。本文件 v0.2（2026-12-21）依實作更新。
+> **實作狀態 Status**：依 ADR-030 D1 分階段實作——S1 租戶＋訂單＋重複下單（2026-11-17～18，[status §10.16](landing-zone-status.md)）；S2 模擬烘焙廠（2026-11-19，§10.20，ADR-031 D8）；S3＝P2 的位置（§10.22）與 IFTSTA（§10.24）。Dev、Prod 都是 `running`（2026-11-18 起）。本文件 v0.2（2026-12-21）依實作更新；§8 驗收於同日補測。
 
 ---
 
@@ -47,7 +47,7 @@ The simulator places orders through the **public API** rather than writing to th
 |---|---|---|---|---|
 | SIM-F-001 | 產生虛構咖啡廳帳號，Email 使用保留網域 `example.com` / Fictional tenants using reserved domain | Must | 帳號 custom resource（部署時建 40 個、依日期啟用）；**不建聯絡人**（`simulator` 群組沒有 profile scope → 不寄信） | ✅ `verify-simulator-stack.sh`：帳號 40、群組 `simulator`、不在 staff |
 | SIM-F-002 | 生豆批次屬性不直接複製任何原始紀錄 / Never copy source records | Must | 固定種子檔（8 批，虛構生產者）；**不在執行時產生**，「依 CQI 分布抽樣」未實作 | 程式審查 Code review |
-| SIM-F-003 | 依季節性模型產生訂單，經由訂貨 API 送出 / Seasonal orders via API | Must | 純函數產生器 `generator.ts`、API Gateway | ✅ Dev／Prod 排程執行；dry-run 分布 |
+| SIM-F-003 | 依季節性模型產生訂單，經由訂貨 API 送出 / Seasonal orders via API | Must | 純函數產生器 `generator.ts`、API Gateway | ✅ Prod 30 天逐日比對（實際＝計畫扣除缺貨，§8） |
 | SIM-F-004 | 模擬航程：虛構船名、決定性種子、每批次 28 天一櫃，訂艙經公開 API（`POST /admin/shipments`）/ Simulated voyages, booked via public API | Must | 同一個 run 函數（模擬烘焙廠）、航程產生器（ADR-032 D1、E2–E5） | ✅ Prod 2026-12-06 第一個 `DEPA`＝預測 |
 | SIM-F-005 | 貨櫃號符合 ISO 6346 格式與檢查碼，擁有者代碼 `DMQU`（備用 `XBWU`，BIC 公開查詢查無）/ ISO 6346 numbers | Must | 航程產生器 | ✅ 單元測試 |
 | SIM-F-006 | 事件序列：模擬器只寫**位置**；`DEPA`／`ARRI` 由偵測器判定（P2b）；設備事件 GTIN、LOAD、DISC、GTOT 以 IFTSTA 產生（P2d）/ Positions → detector; equipment events via IFTSTA | Must | 模擬器 `positions` 段、偵測 Lambda、EDI 解析器 | ✅ |
@@ -83,7 +83,7 @@ EventBridge Scheduler、Lambda、SSM Parameter Store（SecureString＋CMK）、A
 
 ## 8. 驗收條件 / Acceptance Criteria
 
-- [ ] 執行 30 天，每日訂單量分布符合設定的季節性曲線：Prod 2026-11-18 起執行，**30 天的統計比對未做**
+- [x] 每日訂單量符合設定的季節性模型：因為產生器是決定性的，改為逐日比對「**實際筆數＝dry-run 計畫**」（比統計分布更嚴格）。2026-12-21 Prod 實測 11-21～12-20（30 天）：計畫 650、Athena `OrderCreated synthetic` 604，**沒有任何一天多於計畫、沒有重複事件**；日誌核對 29 天（11-22 起）：每天 12 輪、計畫＝日誌 `planned`、日誌 `created`＝Athena，差額 46＝`skipped_no_stock` 42＋`insufficient_stock` 4（16 時才補貨，下單量大的日子會缺貨，符合設計）、`key_conflict`／`violation` 0（status §10.16）
 - [x] 異常注入後無資料毀損：重複下單 → 同一個 `order_id`（S1）；EDI 四種異常 Dev 處理符合預期、壞檔進 quarantine 不進 DLQ（status §10.24）
 - [x] 同一種子重跑兩次，產生的資料完全相同：dry-run 計畫雜湊 Lambda＝本機；同一小時重跑只重播（`created 0`）
 - [x] 將 SSM 開關設為 `paused`，下一輪排程即不產生資料（Dev 手動開關測試、Prod 開啟前反向）
