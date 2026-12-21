@@ -2,7 +2,7 @@
 
 > 相關文件 Related：[05 採購分析](05-module-procurement-analytics.md)｜[06 海運追蹤](06-module-shipment-tracking.md)｜[07 模擬器](07-module-simulator.md)｜[10 資安](10-security.md)
 >
-> **版本 Version**：v0.2（2026-12-21）。DS-02～06、08、11、12 與 §3、§5、§6 已由 P2d／P2e／P2f 依實作修改；本版補 DS-01、DS-09、DS-10 與 §2（status §12）。
+> **版本 Version**：v0.2（2026-12-21）。DS-02～06、08、11、12 與 §3、§5、§6 已由 P2d／P2e／P2f 依實作修改；本版補 DS-01、DS-07、DS-09、DS-10 與 §2（status §12）。
 
 ---
 
@@ -16,7 +16,7 @@
 | DS-04 | ECB 參考匯率 | XML / CSV / SDMX，免 key | 可自由使用，須註明 ECB，修改要說明；「僅供參考」。**沒有 TWD、COP、ETB、KES → P2e 不實作** | 「Source: ECB statistics.」 | 是 Yes（2026-12-13，未使用） |
 | DS-05 | 央行「銀行間市場新臺幣對美元收盤匯率」（data.gov.tw **7232**；原始資料台北外匯經紀） | WebAPI `cpx.cbc.gov.tw/api/OpenData/FTDOpenData_Day`，免 key；JSON，2008-01-02 起每個營業日一筆（metadata 的「每 1 年」與實際不符，以 API 為準） | **政府資料開放授權條款第 1 版**：任何目的、可修改與散布；**未依附件格式顯名則授權自始不生效**；依第 4.2 條，依 CC BY 4.0 使用亦屬符合 | 「中央銀行 銀行間市場新臺幣對美元收盤匯率（data.gov.tw/dataset/7232）。此開放資料依政府資料開放授權條款（Open Government Data License）進行公眾釋出…https://data.gov.tw/license」 | 是 Yes（2026-12-13） |
 | DS-06 | 關務署進出口統計 | data.gov.tw **6053**（每月進出口**總值**，新臺幣千元，沒有 HS、國別）；HS 0901.11 只有互動查詢系統，沒有 API | 政府資料開放授權條款第 1 版；查詢系統的條款未確認 | 依授權條款標示 | 部分 Partial；**不採用**（P2f S2，2026-12-15：到岸成本、價格趨勢用不到進口量；沒有 API；手動上傳要多一套來源、表與 DQ） |
-| DS-07 | CQI 杯測資料集 | GitHub / Kaggle | 程式 MIT；原始資料著作權屬 CQI，僅作分布參考 | README 註明 | 是 Yes（灰色地帶） |
+| DS-07 | CQI 杯測資料集 | GitHub / Kaggle | 程式 MIT；原始資料著作權屬 CQI，僅作分布參考 | README 註明 | 是 Yes（灰色地帶）；**實作未使用**：生豆批次是固定種子檔（`seed/lots.json`，8 批、虛構生產者），模擬器不依 CQI 分布抽樣（docs/07 SIM-F-002） |
 | DS-08 | DCSA 標準（Track & Trace **2.2.0**；EVENT_DOMAIN 1.0.4、DCSA_DOMAIN 1.0.3） | 官網、SwaggerHub | Apache 2.0（3.0.0 先給會員，依 C-03 不用） | 文件註明版本 | 是 Yes |
 | DS-09 | UN/LOCODE | UNECE 官網 | 授權文字不明確 → **只用種子檔的 10 個代碼**（`services/shipment/seed/ports.json`），並以 WPI 同一列的 UN/LOCODE 欄位交叉比對；不散布代碼表 | 公開頁 `attributions`：`UN/LOCODE`、publisher `UNECE`（`sea` 時，`services/traceability/src/voyage.ts`） | 部分 Partial（P2b，2026-11-21） |
 | DS-10 | World Port Index（NGA Pub. 150，`UpdatedPub150.csv`） | NGA 官網（2026-11-21 網站維護中，由官方維護頁的下載連結取得；版本、Last-Modified、sha256 記在 status §2 與 `ports.json`） | 美國政府作品、**公有領域** | 公開頁 `attributions`：`World Port Index (Pub. 150)`、`NGA`、`public domain`（`sea` 時） | 是 Yes（P2b，2026-11-21） |
