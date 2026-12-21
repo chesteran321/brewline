@@ -843,6 +843,7 @@ GSI1（2026-11-12，訂貨 A1a，PR #13、#16）：
 - **事件標記**：bus 日誌 `synthetic IS TRUE` 只有 1 筆 `OrderCreated CREATED`（重播不產生事件）；10 分鐘後多 1 筆 `OrderStatusChanged CANCELLED`——逾時工作流（`system:timeout`）取消的訂單也帶 `synthetic`，因為事件 detail 來自 Streams 的 NewImage，標記屬於訂單本身。
 - **排程**：18:05 由 Scheduler 觸發 → `hour 18`、`planned 1`、`created 1`；19:05 → `planned 0`、沒有下單（反向）；20 時以後沒有執行（反向，cron `8-19`）；DLQ 0。
 - **Dev、Prod 都是 `running`**（2026-11-18 起；Dev 每天 2–6 筆、Prod 5–40 筆）。
+- **30 天逐日比對（2026-12-21 P3，Prod Admin，docs/07 §8）**：dry-run 11-21～12-20 計畫 650 筆 vs Athena `brewline_raw.order_events`（`OrderCreated`、`synthetic = true`、依 `occurred_at` 台北日期）604 筆：0 天多於計畫、0 天重複事件（`count(*)`＝`count(DISTINCT order_id)`）。Logs Insights（`simulated hour`，29 天，11-22 起）：每天 12 輪、計畫＝`planned`、`created`＝Athena、`created + skipped_no_stock + insufficient_stock = planned`（594＋42＋4＝640）、`key_conflict`／`violation` 0 → 差額全部是缺貨（16 時才補貨）。教訓：兩次失準都在檢查程式本身——CLI JMESPath＋`--output text` 取不到 Insights 的巢狀 `field`／`value`（232 行 `None`）→ 改用 `jq`；`join` 後 awk 欄位編號漏算雜湊欄 → 全部 `CHECK`（其中一天因數字巧合顯示 `OK`）。
 
 教訓 / Lessons：
 - 驗證腳本也會有 bug：唯讀角色讀不到 Lambda 環境變數的值（#56，§10.14 #8 再犯一次）、寫死的告警總數（#58）。兩次都是「系統正常、驗證失敗」，管線因此跳過 Prod，沒有讓問題上線。驗證要檢查**不變條件**（全部接上、在上限內、只允許這些），不檢查某個時間點的數量或看不到的值。
@@ -918,6 +919,7 @@ GSI1（2026-11-12，訂貨 A1a，PR #13、#16）：
 - **Dev 端到端**：smoke test 烘焙的批次已自動投影；經 CloudFront 讀取 200，欄位剛好是白名單、沒有租戶／訂單／Email。Prod 尚無烘焙批次（`⏭`，S2d 之後才有）。
 - 告警：Dev、Prod 都是 **10 個**（當時以為是每帳號的免費額度上限；2026-11-20 確認免費額度是**全組織**共用，§5、ADR-030 D9 修訂）。
 - **Free 方案帳單證據**（2026-11-20，管理帳號 Cost Explorer，`SERVICE = AWS WAF`，每日＋`USAGE_TYPE`）：Dev 11-18 USD 0.165、11-19 USD 0.011、11-20 **0**；Prod 11-18 USD 0.160、11-19 USD 0.022、11-20 **0**。用 `UsageQuantity` 反推：11-19 的 `Global-WebACLV2` Dev 0.00139 月（× 720 ≈ **1 小時**）、Prod 0.00278 月（≈ 2 小時，Prod 晚 1 小時訂閱，與 #73 部署順序一致）；`Global-RuleV2` 3 條 × 1/720 同樣是 1 小時。→ 訂閱後 web ACL 與規則**不再按時計費**；訂閱前的一次性費用兩個環境合計約 USD 0.36。Cost Explorer 的日期是 **UTC**，且會回頭補前幾天的金額（`Estimated: True` 表示尚未結算）。
+- **WAF 封鎖＋防列舉實測**（2026-12-21 P3，Dev Admin CloudShell，docs/04 §10）：規則讀回 `limit 300`／`IP`／`window 300`／`Block`；對照 `/` 200（09:39:29Z）→ 約 50 秒送 400 個亂數 `v1/<token>.json` → **400 個全部 `404`＋同一個 body 雜湊**（防列舉）→ `/` 09:40:33Z 仍 200、**09:40:43Z 變 404**（被擋，403 → 404 頁）→ sampled requests（規則 `RateLimitPerIp`）`population 1`、`BLOCK`、URI `/`；`BlockedRequests` 09:40 Sum 1 → 400 個 token 請求**全部被放行**（真的不存在才回 404），封鎖在超過門檻後約 20 秒才生效 → 5 分鐘後 `/` 回 200（反向：自動解除）。**判讀**：速率規則不是即時的，短時間突發會比門檻多送一些（本次 +100）；被擋與找不到的回應相同，所以只能用 WAF 的 sampled requests／指標確認封鎖，不能看 HTTP 狀態碼。
 
 - 教訓（2026-11-19）：**第一次 Dev 部署成功，但 `verify-ops-stack.sh` 擋下：Dev 告警 11 個（免費額度 10，ADR-030 D9）**，Prod 被跳過。原本投影函數有 DLQ 與 Errors 兩個告警；失敗重試後一定進 DLQ，Errors 告警是重複的 → 移除。Dev 現在剛好 10 個：**之後新增告警前要先合併或移除既有的**（status §13）。
 - 教訓（2026-11-19）：第二次 Dev 部署 **trace 驗證 39 項中 38 ✅、1 ❌**：`POST rejected = 404 (expected 403)`。CloudFront 對只允許 GET／HEAD 的行為回 403，但我們設定的「403 → 404」錯誤回應同樣套用在它上面 → 回 404。這是期望的行為（所有拒絕都長得一樣），是驗證的預期值寫錯；改成檢查 404 且內容與亂數 token 相同。
@@ -1434,7 +1436,7 @@ P3 決定 4 的實作；PR3 決定 1–3 皆 A（Project `docs/session-notes/202
 ## 12. v0.1 文件需要修改的地方 / Required Updates to v0.1 Docs
 
 
-> **P3 文件 PR（決定 7）**：✅ ＝ 已套用到該文件（PR 1 `docs/p3f1-architecture`，2026-12-21：01、02、09、10、11、14；PR 2 `docs/p3f2-modules`，2026-12-21：03、04、05、06、07）。其餘（12、13）在 PR 3。
+> **P3 文件 PR（決定 7）**：✅ ＝ 已套用到該文件（PR 1 `docs/p3f1-architecture`，2026-12-21：01、02、09、10、11、14；PR 2 `docs/p3f2-modules`，2026-12-21：03、04、05、06、07；PR 3 `docs/p3f3-crosscutting`：12、13）。
 
 | 文件 | 修改 |
 |---|---|
@@ -1447,9 +1449,9 @@ P3 決定 4 的實作；PR3 決定 1–3 皆 A（Project `docs/session-notes/202
 | ✅ 10 §4.2 | 改為 §4 的實際政策；合併 `scp-baseline`；Root 4/5 |
 | ✅ 11 §3.2 | COST-020 告警閾值依實際；分帳號預算以 CLI 建立；Email 驗證要求 |
 | ✅ 11 §3.3 | Budget Actions 實際設定；「下週期自動解除」改為待實測 |
-| 12 §2 | `pii` 控制移除「Macie 一次性掃描」 |
-| 13 §4 | 新增 RB-SEC-03 break-glass；RB-COST-01 解除方式；RB-DR-01 區域 SCP 調整 |
-| 13 §6 | 每季加入 break-glass 測試 |
+| ✅ 12 §2 | `pii` 控制移除「Macie 一次性掃描」 |
+| ✅ 13 §4 | 新增 RB-SEC-03 break-glass；RB-COST-01 解除方式；RB-DR-01 區域 SCP 調整 |
+| ✅ 13 §6 | 每季加入 break-glass 測試 |
 | ✅ 14 | 加入 §11 的 ADR 與 RSK-013（ADR-018、ADR-019 已加入，PR #6；ADR-030、ADR-031、ADR-032 於 2026-11-20 加入） |
 | ✅ 02 §3 | Dev PITR 改為開啟（ADR-019） |
 | ✅ 02 §4 | CDK 結構改為 `infra/app/{bin,lib/stacks,lib/aspects,scripts,test}` |
@@ -1476,8 +1478,8 @@ P3 決定 4 的實作；PR3 決定 1–3 皆 A（Project `docs/session-notes/202
 | ✅ 06 §4、§7 | aisstream 取樣改為每 30 分、256 MB、連線 120 秒（ADR-032 D9）；SHP-N-003 新鮮度 ≤ 35 分；公開頁旅程改用模擬航程（D1）；aisstream 只在 Dev spike（D2） |
 | ✅ 05 PRC-F-002 | raw → curated 改用 **Athena UNLOAD**（Step Functions），取代 pyarrow（ADR-032 D3） |
 | ✅ 09 §3.4 | Firehose 只用於訂單事件（ADR-032 D6）；Glue 由 CDK 定義＋partition projection，不用 crawler（D4） |
-| ✅ 06 §4、§7、ADR-007；12 DS-01 待文件 PR 3 | aisstream 結論（2026-12-03）：不採用，不是任何環境的資料來源；06 的 aisstream 取樣流程只剩歷史意義（位置一律來自模擬器 `source=sim`）；DS-01 補上 spike 實測（§10.22）；ADR-007（AIS 取樣）改為 Superseded |
-| 12 DS-01、DS-09、DS-10 | DS-01 aisstream 改「部分查證」：官方 2023 留言表示目前無使用限制、無 SLA、無正式條款；只有岸基 AIS，非洲／南美覆蓋弱；DS-09 UN/LOCODE 授權不明確 → 只用 7 個代碼並註明出處；DS-10 World Port Index 為美國政府作品、公有領域 |
+| ✅ 06 §4、§7、ADR-007、12 DS-01 | aisstream 結論（2026-12-03）：不採用，不是任何環境的資料來源；06 的 aisstream 取樣流程只剩歷史意義（位置一律來自模擬器 `source=sim`）；DS-01 補上 spike 實測（§10.22）；ADR-007（AIS 取樣）改為 Superseded |
+| ✅ 12 DS-01、DS-09、DS-10 | DS-01 aisstream 改「部分查證」：官方 2023 留言表示目前無使用限制、無 SLA、無正式條款；只有岸基 AIS，非洲／南美覆蓋弱；DS-09 UN/LOCODE 授權不明確 → 只用 7 個代碼並註明出處；DS-10 World Port Index 為美國政府作品、公有領域 |
 | ✅ 11 COST-021 | Dev 月預算 USD 5 → **10**（2026-11-20，§5） |
 | ✅ 11、ADR-030 D9 | 「每帳號告警 ≤ 10 免費」改為「免費 10 個是全組織共用；告警費 ≤ USD 2／月、每環境 ≤ 13」 |
 | ✅ 07 | 依 ADR-030 分階段：S1 租戶＋訂單＋重複下單；生豆／烘焙批次 → S2（溯源）；貨櫃、DCSA、IFTSTA、EDI 異常、`S3 edi/inbound` → S3（P2）。SIM-F-001 不建聯絡人（simulator 沒有 profile scope）；帳號部署時建立、依日期啟用（取代執行時新增）；SIM-F-010 改為訂單項目的 `synthetic: true`（伺服器依 JWT 判定）；SIM-N-001 開關「下一輪生效」；docs/11「預測 100% 自動暫停」改為 `scp-budget-lockdown` 擋 `AdminInitiateAuth`；服務清單去掉 S3／DynamoDB 直接寫入（S1） |
@@ -1485,14 +1487,14 @@ P3 決定 4 的實作；PR3 決定 1–3 皆 A（Project `docs/session-notes/202
 | ✅ 06 §4 | 流程改為：模擬器每 30 分寫 `raw/positions/source=sim/`（真實 AIS 只在 P2b-spike 寫 `source=ais/`）→ S3 → EventBridge（預設 bus）→ 偵測函數**直接讀 raw JSON**（沒有 Transform Lambda、Parquet 等 P2e 的 curate 工作流）→ DynamoDB → Streams → `VesselDeparted`／`VesselArrived`（§10.22）；SHP-F-001 每 15 分 → 30 分（D9）、SHP-F-003 去重改由偵測器的 `last_position_at` |
 | ✅ 06 §8 | `SHIP#<voyage_id>` 改為 `SHIP#<shipment_id>`（**貨運**＝一筆訂艙搭一個航次；航次號是屬性）；不用 MMSI，改 `vessel_id = SIMV-nn`；新增邊 `LOT#…/SHIP#…`、`VESSEL#…/VOY#…`（不加 GSI）；運輸事件依 DCSA T&T 2.2.0（只有 `DEPA`／`ARRI`）；航程 **5–30 天**（直航實際值，規格原寫 15–40 天） |
 | ✅ 07 SIM-F-004–006 | SIM-F-004 改為「模擬航程」：虛構船名、決定性種子、每批次 28 天一櫃，訂艙經公開 API（不是附在真實航次上，ADR-032 D1）；SIM-F-005 擁有者代碼 `DMQU`（BIC 公開查詢查無）；SIM-F-006 P2b 只產生位置，偵測器產生 `DEPA`／`ARRI`，設備事件（gate-in、裝船、卸船、gate-out）延到 P2d（IFTSTA） |
-| 12 DS-09、DS-10 | DS-09 UN/LOCODE：只用種子檔的 10 個代碼，並以 WPI 的 UN/LOCODE 欄位交叉比對；DS-10 WPI：實際取得版本與 sha256 記在 §2 與 `ports.json` |
+| ✅ 12 DS-09、DS-10 | DS-09 UN/LOCODE：只用種子檔的 10 個代碼，並以 WPI 的 UN/LOCODE 欄位交叉比對；DS-10 WPI：實際取得版本與 sha256 記在 §2 與 `ports.json` |
 | ✅ 06 §2、§5、§6、§8–§11 | **P2d 已直接修改 docs/06**（§10.24）：設備事件放 `SHIP#<shipment_id>`（不是 `CNTR#`，H1）；EDI 流程改為單一 Lambda＋quarantine＋`EdiParseFailed`（不是 Step Functions＋SQS DLQ，H3）；SHP-F-006／007、SHP-N-004（兩層冪等，H7）；「5 分鐘內告警」只適用檔案本身的錯誤（H4） |
 | ✅ 07 §1–§3、§5 | **P2d 已直接修改 docs/07**：「真實航次」改為模擬航程（ADR-032 D1，H2）；產生流程改為航程產生器＋`positions` 段寫 IFTSTA；異常注入的預期反應改為實際做法（格式錯誤 → quarantine＋通知；late＝實際時間 > 24 小時，H8） |
 | ✅ 05 §2–§8 | **P2e 已直接修改 docs/05**（§10.25）：來源改為央行 7232、Open-Meteo ERA5、IMF PCPS（FRED 不用、ECB 不做、關務署延到 P2f）；PRC-F-002 改 Athena UNLOAD 快照；PRC-F-003 兩層 DQ；PRC-N-001 Open-Meteo 官方上限每日 10,000（實際每日 1 次請求）；PRC-N-003 改為快照分區重建；§5 的 FOB 價格來源改 IMF；§6 表名與分區依實作；§8 驗收狀態 |
-| 12 §1、§3、§5、§6 | **P2e 已直接修改 docs/12**：DS-02 改為 IMF PCPS（FRED 不採用）、DS-03 查證細節、DS-04 查證但不實作、DS-05 → data.gov.tw 7232（政府資料開放授權條款第 1 版）、DS-06 查證結果、新增 DS-12 GeoNames；DATA-003 延伸到 IMF；保留與 lineage 例子依實作；DQ 規則加入門檻與「跳動只檢查最近 24 個月」 |
-| 12 §1、§3 | **P2d 已直接修改 docs/12**：DS-08 寫明 DCSA T&T 2.2.0（Apache 2.0）；新增 DS-11（UNTDID D.24A、Rec 24 Rev. 6.1、Rec 19；目錄不進 repo，H6）；EDI 保留改為 archive 365 天、quarantine 90 天、inbound 14 天（H5） |
+| ✅ 12 §1、§3、§5、§6 | **P2e 已直接修改 docs/12**：DS-02 改為 IMF PCPS（FRED 不採用）、DS-03 查證細節、DS-04 查證但不實作、DS-05 → data.gov.tw 7232（政府資料開放授權條款第 1 版）、DS-06 查證結果、新增 DS-12 GeoNames；DATA-003 延伸到 IMF；保留與 lineage 例子依實作；DQ 規則加入門檻與「跳動只檢查最近 24 個月」 |
+| ✅ 12 §1、§3 | **P2d 已直接修改 docs/12**：DS-08 寫明 DCSA T&T 2.2.0（Apache 2.0）；新增 DS-11（UNTDID D.24A、Rec 24 Rev. 6.1、Rec 19；目錄不進 repo，H6）；EDI 保留改為 archive 365 天、quarantine 90 天、inbound 14 天（H5） |
 | ✅ 05 §2–§8 | **P2f 已直接修改 docs/05**（§10.26）：DS-06 關務署不做（S2）；PRC-F-004～008 的實作服務與驗證（API 回應取代畫面檢查，S1）；PRC-F-005「Athena、前端圖表」→ 預先計算 JSON＋staff API（H3）；PRC-F-007「Scheduler、Lambda、SNS」→ 事件 → `ops-alerts`（H2）；§6 `analytics.weather_anomaly`（`region` 分區）→ `brewline_analytics.origin_precip_normals`（鍵 `lot_id`，H1）；§8 到岸成本誤差 ✅（實際 0） |
-| 12 §1、§3、§6 | **P2f 已直接修改 docs/12**：DS-03 加 1991–2020 基準回補（一次性、計次與耗時實測）；DS-06 改「不採用」並寫原因（S2）；保留：基準表在 `analytics/` 730 天到期 → 2028-11 前重建 |
+| ✅ 12 §1、§3、§6 | **P2f 已直接修改 docs/12**：DS-03 加 1991–2020 基準回補（一次性、計次與耗時實測）；DS-06 改「不採用」並寫原因（S2）；保留：基準表在 `analytics/` 730 天到期 → 2028-11 前重建 |
 
 ---
 
@@ -1586,6 +1588,8 @@ P3 決定 4 的實作；PR3 決定 1–3 皆 A（Project `docs/session-notes/202
 | ✅ 2026-12-21 | P3 PR 2：Dev、Prod GitHub OIDC provider＋角色 `cdk import`（#139），CLI 補 `env`／`module` 標籤 → drift `IN_SYNC`；CI `gha-readonly` 重跑成功（§10.28） |
 | ✅ 2026-12-21 | 匯入後 Deploy 的 `gha-deploy-dev`、`gha-deploy-prod` 實際扮演成功：#140 run `50717556393`、#143 run `50739035060`（§10.28、§10.29） |
 | ✅ 2026-12-21 | P3b 可觀測性（§10.29，PR #142、#143）：每環境儀表板＋API 5xx 告警；Dev／Prod 0 ❌；Dev 通知正向／反向；儀表板組織 2 個 |
+| ✅ 2026-12-21 | docs/04 驗收補測（Dev）：WAF 速率規則實際封鎖、400 個亂數 token 同一個 404（§10.19）；10,000 次的驗收改為「門檻以上的探測」（同一 IP 送 10,000 次會被規則擋下，原條件做不到） |
+| ✅ 2026-12-21 | docs/07 季節性驗收改為「實際＝dry-run 計畫」逐日比對並實測（Prod 30 天，§10.16） |
 | 2026-12-22 後 | Cost Explorer（管理帳號 BillingViewer）：`DashboardsUsageHour-Basic` 金額 0；`AlarmMonitorUsage` 隨告警 28 個增加（§5、§10.29） |
 | ✅ 2026-12-20 | Dependabot #130–#135（#132 由 Dependabot 關閉）：#131 接受 `OrderTimeout` 角色信任政策移除 `aws:SourceAccount`；`trace` 的 `aws-eusc` Mapping 之後每次 diff 都會顯示（無害，§10.28） |
 | Prod 出現 FAILED 控制項時 | 確認 Prod 的 CSPM finding 會在 Security 帳號產生事件並寄信（§10.27 未實測項目） |

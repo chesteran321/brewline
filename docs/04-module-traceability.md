@@ -3,7 +3,7 @@
 > 需求前綴 Prefix：TRC｜優先階段 Phase：P1
 > 相關文件 Related：[03 訂貨](03-module-ordering.md)｜[06 海運追蹤](06-module-shipment-tracking.md)｜[12 資料治理](12-data-governance.md)
 >
-> **實作狀態 Status**：S2a–S2d 完成（2026-11-18～20，[status §10.17–§10.20](landing-zone-status.md)，ADR-031）；TRC-F-004 海運旅程於 P2c 完成（2026-12-04，status §10.23）。本文件 v0.2（2026-12-21）依實作更新。
+> **實作狀態 Status**：S2a–S2d 完成（2026-11-18～20，[status §10.17–§10.20](landing-zone-status.md)，ADR-031）；TRC-F-004 海運旅程於 P2c 完成（2026-12-04，status §10.23）。本文件 v0.2（2026-12-21）依實作更新；§10 驗收於同日補測。
 
 ---
 
@@ -98,7 +98,7 @@ CloudFront（固定費率 Free 方案，us-east-1 憑證與 web ACL）、WAF、S
 
 ## 10. 驗收條件 / Acceptance Criteria
 
-- [ ] 隨機產生 10,000 個 token 查詢，全部回 404：**部分**——每次部署以 3 個亂數 token 驗證同一個 404；讀取路徑沒有 Lambda，所以不會觸發 Lambda 錯誤；10,000 次的量測未做
+- [x] 隨機 token 查詢全部回同一個 404：2026-12-21 Dev 約 50 秒送 400 個（超過 WAF 門檻），**400 個都是 `404`＋同一個回應內容**；讀取路徑沒有 Lambda，所以不會有 Lambda 錯誤。原條件「10,000 個」從同一個 IP 做不到（第 300 個之後會被速率規則擋下），改以「超過門檻的探測」驗收（status §10.19）
 - [x] 溯源頁回應中搜尋租戶 ID、Email、訂艙號、貨櫃號、船舶 ID，結果為 0（`verify-trace-stack.sh`）
-- [ ] 同一來源每 5 分鐘超過門檻的請求被 WAF 封鎖：規則存在且為 Block（status §10.18），**未實際觸發封鎖**
+- [x] 同一來源每 5 分鐘超過門檻的請求被 WAF 封鎖：2026-12-21 Dev 實測——超過門檻約 20 秒後首頁由 200 變 404；WAF sampled requests `BLOCK`（規則 `RateLimitPerIp`）、`BlockedRequests` 1；5 分鐘後自動解除。**封鎖有延遲**：本次突發的 400 個請求全部被放行（多 100 個），之後才開始擋；被擋時回應與 token 不存在相同（403 → 404），只能從 WAF 紀錄確認
 - [x] 以任一訂單 ID 可追回到農場層級（smoke test：訂單 → 烘焙批次 → 生豆批次＋生產者）

@@ -10,9 +10,28 @@ A B2B specialty-coffee supply platform built from scratch on AWS — a non-comme
 
 | 階段 Phase | 狀態 Status |
 |---|---|
-| P0 Landing Zone | ✅ 完成 |
-| P1 CI/CD 骨架 | ✅ 完成：`brewline-<env>-pipeline-check` 驗證 OIDC → CDK → CloudFormation |
-| P1 共用資料基礎 | 🚧 進行中：`brewline-<env>-data`（KMS CMK + DynamoDB 單表，ADR-018） |
+| P0 Landing Zone | ✅ 完成：Organizations、Identity Center、SCP／RCP、稽核日誌、預算與 Budget Actions |
+| P1 | ✅ 完成：CI/CD（GitHub OIDC）、資料層、身分、訂貨 API、事件、通知信、模擬器、溯源公開頁 |
+| P2 | ✅ 完成：資料湖、海運追蹤（模擬航程、DCSA、IFTSTA）、採購資料管線與分析 |
+| P3 強化 Hardening | 🚧 進行中：資安偵測、OIDC 匯入 IaC、可觀測性、文件 ✅；跨區 DR 演練 2027-01 |
+
+## 作品集導覽 / Portfolio Guide
+
+| 想看什麼 What to look at | 從哪裡開始 Start here |
+|---|---|
+| 整體架構與帳號結構 | [01 架構](docs/01-architecture.md)、[status §1–§4](docs/landing-zone-status.md) |
+| 實際建置與驗證證據（每一步的正向／反向測試與教訓） | [status §10](docs/landing-zone-status.md) |
+| 架構決策與取捨 | [14 ADR 與風險](docs/14-adr-and-risks.md)（ADR-001～033） |
+| 多租戶隔離（IAM session tag＋`LeadingKeys`） | [03 §5](docs/03-module-ordering.md)、ADR-024 |
+| 資安：SCP／RCP、偵測只通知不自動處置 | [10 資安](docs/10-security.md)、ADR-033 |
+| 成本治理（年度 ≤ USD 300、告警數量上限、Budget Actions 鎖定） | [11 成本](docs/11-cost-governance.md)、ADR-030 D9 |
+| 事件驅動與冪等（Streams Outbox、交易內冪等、決定性模擬器） | [03](docs/03-module-ordering.md)、[07](docs/07-module-simulator.md)、ADR-025／026 |
+| 公開頁零後端（S3 投影＋CloudFront Free 方案＋WAF） | [04 溯源](docs/04-module-traceability.md)、ADR-031 |
+| 資料湖、外部資料授權與品質 | [05](docs/05-module-procurement-analytics.md)、[12 資料治理](docs/12-data-governance.md)、ADR-032 |
+| 海運標準（DCSA T&T 2.2.0、UN/EDIFACT IFTSTA） | [06](docs/06-module-shipment-tracking.md)、[IFTSTA MIG](docs/edi/iftsta-mig.md) |
+| 維運：告警、處置手冊、DR 演練 | [13 維運](docs/13-operations.md) |
+
+- `docs/00`～`14` 的 v0.2 已依實際建置修正；與 status 衝突時以 status 為準（v0.1 → v0.2 的差異清單在 status §12）。
 
 ## 程式庫結構 / Layout
 
@@ -22,12 +41,15 @@ A B2B specialty-coffee supply platform built from scratch on AWS — a non-comme
 │   ├── workflows/pr.yml       # PR：typecheck、test、synth（cdk-nag）、唯讀 diff
 │   ├── workflows/deploy.yml   # main：Dev 自動 → Prod 需核准
 │   └── dependabot.yml
+├── api/openapi.yaml           # 訂貨 API 合約 / API contract
 ├── docs/                      # 設計文件 / design docs
-└── infra/app/                 # CDK app（TypeScript）
+├── services/                  # Lambda 程式碼（獨立 package：npm ci && npm test）
+├── infra/landing-zone/        # Security 帳號偵測、OIDC（SSO Admin 本機部署，不進 CI）
+└── infra/app/                 # 工作負載 CDK app（TypeScript）
     ├── bin/app.ts             # 進入點：-c env=dev|prod
     ├── lib/config.ts          # 帳號、區域（ap-east-2）
     ├── lib/aspects/           # 標籤規範、資料保護檢查 Aspect
-    ├── lib/stacks/            # pipeline-check、data
+    ├── lib/stacks/            # data、auth、ops、events、api、notify、lake、shipment、simulator、trace、procurement…
     ├── scripts/               # 部署後驗證 / post-deploy checks
     └── test/                  # Jest 單元測試
 ```
@@ -114,12 +136,12 @@ S3 has no folders, so nothing is pre-created; the same convention is in the SSM 
 |---|---|---|
 | `raw/<source>/dt=YYYY-MM-DD/` | 原始資料（JSON，gzip） | Prod 90 天轉 Glacier IR、730 天刪除；Dev 30 天刪除 |
 | `raw/events/dt=YYYY-MM-DD/` | 訂單事件（Firehose，JSON Lines，gzip；`brewline_raw.order_events`，P2a-2） | 同 `raw/` |
-| `raw/positions/source={sim,ais}/dt=YYYY-MM-DD/` | 船舶位置（模擬器每 30 分一檔，JSON Lines，gzip；`brewline_raw.positions`；新物件 → EventBridge → 航程偵測，P2b-2） | 同 `raw/` |
+| `raw/positions/source=sim/dt=YYYY-MM-DD/` | 船舶位置（模擬器每 30 分一檔，JSON Lines，gzip；`brewline_raw.positions`；新物件 → EventBridge → 航程偵測，P2b-2；`source=ais` 只在 P2b-spike，已不採用） | 同 `raw/` |
 | `raw/events-errors/` | Firehose 錯誤輸出（正常情況應為空） | 同 `raw/` |
 | `curated/<table>/…` | Parquet（Athena UNLOAD） | 730 天 |
 | `analytics/<table>/…`、`analytics/serving/` | 彙總、儀表板 JSON | 730 天 |
 | `quarantine/<source>/dt=…/` | DQ 失敗 | 90 天 |
-| `edi/{inbound,archive,quarantine}/` | IFTSTA（P2d） | P2d 決定 |
+| `edi/{inbound,archive,quarantine}/` | IFTSTA（P2d） | inbound 14 天、archive 365 天、quarantine 90 天 |
 | `raw/_smoke/`（Dev） | P2a smoke 表 `brewline_raw.lake_smoke` | 30 天 |
 
 所有前綴：舊版本 30 天刪除、未完成的 multipart 7 天中止。上傳一律 SSE-KMS（資料層 CMK）；指定其他金鑰或 SSE-S3 會被 bucket policy 拒絕。
