@@ -50,8 +50,13 @@ cat > /tmp/oidc-mapping.json <<EOF2
  "DeployRole":{"RoleName":"gha-deploy-<env>"},"ReadonlyRole":{"RoleName":"gha-readonly"}}
 EOF2
 npx --no-install cdk import brewline-<env>-github-oidc --resource-mapping /tmp/oidc-mapping.json
-# drift 預期只有 3 個資源的 Tags 不同 → deploy 補標籤 → drift IN_SYNC
-npx --no-install cdk deploy brewline-<env>-github-oidc
+# drift 只有 3 個資源缺 env／module 標籤。注意：cdk deploy 補不上（匯入的範本已含 4 個標籤，
+# CloudFormation 只比對範本、不修正 drift）→ 用 CLI 只補這 2 個標籤，再確認 drift IN_SYNC（2026-12-21 實測）
+# Note: cdk deploy cannot fix this drift (the imported template already has the tags) → tag via CLI.
+aws iam tag-role --role-name gha-deploy-<env> --tags Key=env,Value=<env> Key=module,Value=landing-zone
+aws iam tag-role --role-name gha-readonly --tags Key=env,Value=<env> Key=module,Value=landing-zone
+aws iam tag-open-id-connect-provider --open-id-connect-provider-arn arn:aws:iam::<ACCOUNT>:oidc-provider/token.actions.githubusercontent.com \
+  --tags Key=env,Value=<env> Key=module,Value=landing-zone
 ```
 
 匯入後確認 CI 仍可扮演（PR 的 `cdk diff`、main 的 Deploy）。
