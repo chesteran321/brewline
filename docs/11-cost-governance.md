@@ -85,7 +85,7 @@ flowchart LR
 | COST-021 | 每帳號月預算 / Per-account budgets | Prod USD 15、**Dev USD 10**（2026-11-20，原 5）、Security USD 5；實際 80%、100%，預測 100%。新帳號在主控台選不到 Linked account → **以 CLI 建立** |
 | COST-022 | 服務別預算 / Per-service budgets | **未建立**：以月度檢視取代（安全服務已在 ADR-008 實測） |
 | COST-023 | 成本異常偵測 / Anomaly detection | AWS 服務監控器，**每日摘要** Email，門檻 USD 2 |
-| COST-024 | 成本分配標籤 / Cost allocation tags | 資源標籤 `project`、`env`、`module` 由 synth 時強制（status 未記錄 Billing 端的啟用 → 待確認） |
+| COST-024 | 成本分配標籤 / Cost allocation tags | 資源標籤由 synth 時強制；Billing 端**已啟用 `project`、`env`、`module`（2026-12-21）**，只對啟用之後的費用生效（不回溯）；`owner`、`data-class` 不啟用 |
 | COST-025 | CUR 2.0 匯出 / Data Exports | **未建立**（§4） |
 
 - 2026-09-30 之後新增的預算收件人**必須驗證 Email** 才收得到通知；驗證狀態只能在主控台預算詳細頁查看（5 個預算 2026-11-20 皆 Verified）。
