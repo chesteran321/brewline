@@ -67,7 +67,7 @@ export const DASHBOARD_SCHEDULE = 'cron(10 18 * * ? *)';
  * | 規則（**預設 bus**）`brewline-<env>-procurement-raw` | `aws.s3` `Object Created`、lake、只比對採購來源的 raw 前綴 → curate 狀態機 |
  * | 狀態機 `brewline-<env>-procurement-curate`（`CurateWorkflow`） | SQL DQ → UNLOAD Parquet 快照；失敗 → quarantine＋`DataQualityFailed`；錯誤 → DLQ |
  * | 規則（brewline bus）`…-data-quality-failed`、`…-data-stale` | → `ops-alerts`（每次都通知，不受告警狀態影響）；DLQ＝`procurement-dlq` |
- * | `procurement-dlq`＋告警 | 每環境第 13 個告警（ADR-030 D9 修訂：每環境 ≤ 13）|
+ * | `procurement-dlq`＋告警 | 每環境第 13 個告警（ADR-030 D9 修訂：當時每環境 ≤ 13；P3b 起 ≤ 14）|
  * | Glue 表（raw、curated）| partition projection，CDK 定義（D4）；table properties 記錄出處（docs/12 §5）|
  * | 預先計算函數 `brewline-<env>-procurement-analytics`＋每日 18:10 排程（P2f D1） | 最新快照 → `analytics/serving/procurement/dashboard.json`（staff API 只讀這個檔）；失敗 → DLQ |
  * | 生豆老化（P2f A3，D6／D7；analytics 角色在 bus 白名單） | 只讀 DynamoDB（兩種 Query，Select＋欄位白名單）→ 剛跨過門檻 → `GreenLotAging` → 規則 `…-green-lot-aging` → `ops-alerts` |

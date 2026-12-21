@@ -82,7 +82,7 @@ check "DLQ alarm exists" "$(jq '.MetricAlarms | length' <<<"$alarm")" "1"
 check "DLQ alarm notifies ALARM and OK" "$(jq '[.MetricAlarms[] | select((.AlarmActions | length) > 0 and (.OKActions | length) > 0)] | length' <<<"$alarm")" "1"
 check "DLQ alarm not in ALARM" "$(jq -r '.MetricAlarms[0].StateValue != "ALARM"' <<<"$alarm")" "true"
 total=$(aws cloudwatch describe-alarms --region "$region" --query 'length(MetricAlarms)' --output text)
-check "Account alarms ≤ 13 (ADR-030 D9 revised)" "$([[ "$total" -le 13 ]] && echo "true ($total)" || echo "false ($total)")" "true ($total)"
+check "Account alarms ≤ 14 (ADR-030 D9 revised, P3b)" "$([[ "$total" -le 14 ]] && echo "true ($total)" || echo "false ($total)")" "true ($total)"
 
 # --- 5) Glue 表 positions / Positions table ---
 pt=$(aws glue get-table --database-name brewline_raw --name positions --region "$region" --query Table --output json)
