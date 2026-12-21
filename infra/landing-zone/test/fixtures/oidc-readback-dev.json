@@ -1,0 +1,106 @@
+{
+  "_source": "aws iam get-open-id-connect-provider / get-role / get-role-policy, dev account 610935435571, read back 2026-12-21 (P3 PR 2)",
+  "provider": {
+    "ClientIDList": [
+      "sts.amazonaws.com"
+    ],
+    "Tags": {
+      "owner": "chester",
+      "project": "brewline"
+    },
+    "ThumbprintList": [
+      "ab9d0263244dd0326eb67015705a667e79cfe998"
+    ],
+    "Url": "token.actions.githubusercontent.com"
+  },
+  "roles": {
+    "gha-deploy-dev": {
+      "Description": null,
+      "Inline": {
+        "assume-cdk-roles": {
+          "Statement": [
+            {
+              "Action": "sts:AssumeRole",
+              "Effect": "Allow",
+              "Resource": "arn:aws:iam::610935435571:role/cdk-hnb659fds-*",
+              "Sid": "AssumeCdkRoles"
+            }
+          ],
+          "Version": "2012-10-17"
+        }
+      },
+      "ManagedPolicies": [],
+      "MaxSessionDuration": 3600,
+      "Path": "/",
+      "PermissionsBoundary": null,
+      "Tags": {
+        "owner": "chester",
+        "project": "brewline"
+      },
+      "Trust": {
+        "Statement": [
+          {
+            "Action": "sts:AssumeRoleWithWebIdentity",
+            "Condition": {
+              "StringEquals": {
+                "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+                "token.actions.githubusercontent.com:sub": "repo:chesteran321@219534971/brewline@1451431799:ref:refs/heads/main"
+              }
+            },
+            "Effect": "Allow",
+            "Principal": {
+              "Federated": "arn:aws:iam::610935435571:oidc-provider/token.actions.githubusercontent.com"
+            }
+          }
+        ],
+        "Version": "2012-10-17"
+      }
+    },
+    "gha-readonly": {
+      "Description": null,
+      "Inline": {
+        "assume-cdk-lookup": {
+          "Statement": [
+            {
+              "Action": "sts:AssumeRole",
+              "Effect": "Allow",
+              "Resource": "arn:aws:iam::610935435571:role/cdk-hnb659fds-lookup-role-*",
+              "Sid": "AssumeCdkRoles"
+            }
+          ],
+          "Version": "2012-10-17"
+        }
+      },
+      "ManagedPolicies": [],
+      "MaxSessionDuration": 3600,
+      "Path": "/",
+      "PermissionsBoundary": null,
+      "Tags": {
+        "owner": "chester",
+        "project": "brewline"
+      },
+      "Trust": {
+        "Statement": [
+          {
+            "Action": "sts:AssumeRoleWithWebIdentity",
+            "Condition": {
+              "StringEquals": {
+                "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+                "token.actions.githubusercontent.com:sub": "repo:chesteran321@219534971/brewline@1451431799:pull_request"
+              }
+            },
+            "Effect": "Allow",
+            "Principal": {
+              "Federated": "arn:aws:iam::610935435571:oidc-provider/token.actions.githubusercontent.com"
+            }
+          }
+        ],
+        "Version": "2012-10-17"
+      }
+    }
+  },
+  "rolesTrustingGithub": [
+    "gha-deploy-dev",
+    "gha-readonly"
+  ]
+}
