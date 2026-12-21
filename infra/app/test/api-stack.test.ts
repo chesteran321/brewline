@@ -9,6 +9,7 @@ import { LambdaGuardrailsChecker } from '../lib/aspects/lambda-guardrails';
 import { applyStandardTags, RequiredTagsChecker } from '../lib/aspects/required-tags';
 import { ENVIRONMENTS, EnvName } from '../lib/config';
 import { ApiStack } from '../lib/stacks/api-stack';
+import { OVERVIEW_ALARMS, OVERVIEW_DLQS, OVERVIEW_METRIC_BUDGET } from '../lib/constructs/overview-dashboard';
 
 function buildApp(envName: EnvName) {
   const app = new App({ context: { 'aws:cdk:bundling-stacks': [] } });
@@ -545,5 +546,56 @@ describe('ApiGuardrailsChecker', () => {
       authorizationScopes: ['brewline/catalog.read'],
     });
     expect(errors(stack, 'ApiGuardrails')).toHaveLength(0);
+  });
+});
+
+// --- P3b 可觀測性：5xx 告警與總覽儀表板 / Observability: 5xx alarm and overview dashboard ---
+describe.each(['dev', 'prod'] as const)('observability (%s)', (envName) => {
+  const { template } = buildApp(envName);
+
+  /** 把 DashboardBody 的 Fn::Join 還原成 JSON（token 以字串佔位）/ Rebuild the body JSON, tokens as placeholders. */
+  function dashboardBody(): any {
+    const dashboards = resources(template, 'AWS::CloudWatch::Dashboard');
+    expect(dashboards).toHaveLength(1);
+    const body = dashboards[0]![1].Properties.DashboardBody;
+    const parts: any[] = typeof body === 'string' ? [body] : body['Fn::Join'][1];
+    return JSON.parse(parts.map((x) => (typeof x === 'string' ? x : 'TOKEN')).join(''));
+  }
+
+  test('5xx alarm: Sum ≥ 1 in 5 minutes, 1/1, ApiId only, missing data not breaching, wired to the ops topic', () => {
+    template.hasResourceProperties('AWS::CloudWatch::Alarm', {
+      AlarmName: `brewline-${envName}-api-5xx`,
+      Namespace: 'AWS/ApiGateway',
+      MetricName: '5xx',
+      Dimensions: [{ Name: 'ApiId', Value: Match.anyValue() }],
+      Statistic: 'Sum',
+      Period: 300,
+      Threshold: 1,
+      EvaluationPeriods: 1,
+      DatapointsToAlarm: 1,
+      ComparisonOperator: 'GreaterThanOrEqualToThreshold',
+      TreatMissingData: 'notBreaching',
+      AlarmActions: [Match.anyValue()],
+      OKActions: [Match.anyValue()],
+    });
+  });
+
+  test('dashboard name and metric budget (alarms counted as metrics, ≤ 40, free tier ≤ 50)', () => {
+    template.hasResourceProperties('AWS::CloudWatch::Dashboard', { DashboardName: `brewline-${envName}-overview` });
+    const widgets: any[] = dashboardBody().widgets;
+    const metricLines = widgets.flatMap((w) => w.properties?.metrics ?? []);
+    const alarmEntries = widgets.flatMap((w) => (w.type === 'alarm' ? w.properties.alarms : []));
+    expect(alarmEntries).toHaveLength(OVERVIEW_ALARMS.length);
+    expect(metricLines.length + alarmEntries.length).toBe(37);
+    expect(metricLines.length + alarmEntries.length).toBeLessThanOrEqual(OVERVIEW_METRIC_BUDGET);
+  });
+
+  test('dashboard covers every DLQ and the api-5xx alarm; no SEARCH expressions (they would hide the real count)', () => {
+    const json = JSON.stringify(dashboardBody());
+    for (const q of OVERVIEW_DLQS) expect(json).toContain(`"brewline-${envName}-${q}"`);
+    expect(json).toContain(`alarm:brewline-${envName}-api-5xx`);
+    expect(json).not.toMatch(/SEARCH\(/);
+    expect(OVERVIEW_ALARMS).toContain('api-5xx');
+    expect(new Set(OVERVIEW_ALARMS).size).toBe(OVERVIEW_ALARMS.length);
   });
 });

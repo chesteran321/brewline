@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import { CfnOutput, CustomResource, Duration, RemovalPolicy, Stack, StackProps, Validations } from 'aws-cdk-lib';
 import { AccessLogFormat } from 'aws-cdk-lib/aws-apigateway';
 import * as apigwv2 from 'aws-cdk-lib/aws-apigatewayv2';
+import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
 import { HttpJwtAuthorizer } from 'aws-cdk-lib/aws-apigatewayv2-authorizers';
 import { HttpLambdaIntegration } from 'aws-cdk-lib/aws-apigatewayv2-integrations';
 import * as iam from 'aws-cdk-lib/aws-iam';
@@ -17,6 +18,7 @@ import { LambdaGuardrailsChecker } from '../aspects/lambda-guardrails';
 import { ApiSettings, EnvName, LambdaSettings } from '../config';
 import { BrewlineFunction, LATEST_RUNTIME_ACK, SERVICES_ROOT } from '../constructs/brewline-function';
 import { OrderTimeoutWorkflow } from '../constructs/order-timeout-workflow';
+import { OverviewDashboard } from '../constructs/overview-dashboard';
 import { Replenishment } from '../constructs/replenishment';
 import { TenantAccessRole } from '../constructs/tenant-access-role';
 import { EventsStack } from './events-stack';
@@ -626,6 +628,29 @@ export class ApiStack extends Stack {
     });
     // smoke test 下的單要能啟動工作流 → 先建好規則與狀態機 / Smoke-test orders must reach the workflow.
     this.node.tryFindChild('SmokeTestRun')?.node.addDependency(this.orderTimeout);
+    // --- 6c) 可觀測性（P3b，P3 決定 4、PR3 決定 2／3＝A）/ Observability ---
+    // 5xx：Dev、Prod 過去 14 天皆 0（2026-12-21 實測）→ 任何一次 5xx 都通知。只用 ApiId 維度（stage 指標預設送出，
+    // 不開 detailed metrics）；夜間沒有請求時沒有資料點 → notBreaching。
+    // 5xx was 0 for 14 days in both envs, so any 5xx notifies. ApiId only; no data at night → not breaching.
+    new cloudwatch.Alarm(this, 'Api5xxAlarm', {
+      alarmName: `brewline-${envName}-api-5xx`,
+      alarmDescription: 'HTTP API returned 5xx (includes Lambda 503 busy and timeouts). Runbook RB-OPS-01.',
+      metric: new cloudwatch.Metric({
+        namespace: 'AWS/ApiGateway',
+        metricName: '5xx',
+        dimensionsMap: { ApiId: this.httpApi.apiId },
+        statistic: 'Sum',
+        period: Duration.minutes(5),
+      }),
+      threshold: 1,
+      evaluationPeriods: 1,
+      datapointsToAlarm: 1,
+      comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+      treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+    });
+    // 儀表板放在 api stack：需要 API ID；其他資源以固定名稱引用（ops stack 部署在 api 之前，拿不到 API ID）。
+    // The dashboard lives here because it needs the API ID; everything else is referenced by name.
+    new OverviewDashboard(this, 'Overview', { envName, apiId: this.httpApi.apiId });
     notifyAlarms(this, envName); // A4b：工作流告警接上維運主題 / workflow alarms → ops topic
     new CfnOutput(this, 'OrderLifecycleStateMachineArn', { value: this.orderTimeout.stateMachine.stateMachineArn });
     new CfnOutput(this, 'OrderTimeoutDlqUrl', { value: this.orderTimeout.dlq.queueUrl });

@@ -42,12 +42,38 @@ check "Public allow statements" "$(jq '[.Statement[] | select(.Effect == "Allow"
 alarms=$(aws cloudwatch describe-alarms --alarm-name-prefix "brewline-${env_name}-" --region "$region" --output json)
 total=$(jq '.MetricAlarms | length' <<<"$alarms")
 wired=$(jq --arg t "$topic" '[.MetricAlarms[] | select((.AlarmActions | index($t)) and (.OKActions | index($t)))] | length' <<<"$alarms")
-# 不寫死數量（每加一個告警就會失敗一次，S1b 踩到）；守住的是「全部接上主題」與「每環境 ≤ 13 個」。
-# ADR-030 D9 修訂（P2 設計 D8）：免費 10 個是全組織共用 → 改管控總數，每環境上限 13（lake／shipment／procurement 各 1 個 DLQ 告警）。
-# No fixed count (it broke on every new alarm); the invariants are "all wired" and "≤ 13 per environment"
-# (ADR-030 D9 revised: the 10 free alarms are shared org-wide, so the budget is a total, one DLQ alarm per P2 module).
-check "Alarms (brewline-${env_name}-*) within budget (1-13, ADR-030 D9 revised)" "$([[ "$total" -ge 1 && "$total" -le 13 ]] && echo "true ($total)" || echo "false ($total)")" "true ($total)"
+# 不寫死數量（每加一個告警就會失敗一次，S1b 踩到）；守住的是「全部接上主題」與「每環境 ≤ 14 個」。
+# ADR-030 D9 修訂：免費 10 個是全組織共用 → 管控總數；P2 每模組 1 個 DLQ 告警（13），P3b 加 api-5xx（14）。
+# No fixed count (it broke on every new alarm); the invariants are "all wired" and "≤ 14 per environment"
+# (ADR-030 D9 revised: the 10 free alarms are shared org-wide; P3b adds api-5xx).
+check "Alarms (brewline-${env_name}-*) within budget (1-14, ADR-030 D9 revised, P3b)" "$([[ "$total" -ge 1 && "$total" -le 14 ]] && echo "true ($total)" || echo "false ($total)")" "true ($total)"
 check "Alarms notifying the topic (ALARM + OK)" "$wired" "$total"
+
+# --- P3b：5xx 告警與總覽儀表板 / 5xx alarm and overview dashboard ---
+a5=$(jq -c --arg n "brewline-${env_name}-api-5xx" '[.MetricAlarms[] | select(.AlarmName == $n)
+  | [.Namespace, .MetricName, ([.Dimensions[].Name] | sort), .Statistic, .Period, .Threshold, .EvaluationPeriods, .DatapointsToAlarm, .ComparisonOperator, .TreatMissingData]]' <<<"$alarms")
+check "api-5xx alarm definition" "$a5" '[["AWS/ApiGateway","5xx",["ApiId"],"Sum",300,1,1,1,"GreaterThanOrEqualToThreshold","notBreaching"]]'
+api_id=$(aws ssm get-parameter --name "/brewline/${env_name}/api/endpoint" --region "$region" --query Parameter.Value --output text | sed -E 's#https://([^.]+)\..*#\1#')
+check "api-5xx alarm ApiId = this API" "$(jq -r --arg n "brewline-${env_name}-api-5xx" '.MetricAlarms[] | select(.AlarmName == $n) | .Dimensions[0].Value' <<<"$alarms")" "$api_id"
+
+dash="brewline-${env_name}-overview"
+# 儀表板是帳號層級：這個環境的帳號只能有這一個（免費額度全組織共用 3 個）/ Dashboards are account-level.
+check "Dashboards in this account" "$(aws cloudwatch list-dashboards --region "$region" --output json | jq -c '[.DashboardEntries[].DashboardName]')" "[\"$dash\"]"
+body=$(aws cloudwatch get-dashboard --dashboard-name "$dash" --region "$region" --query DashboardBody --output text)
+metric_lines=$(jq '[.widgets[] | .properties.metrics // [] | .[]] | length' <<<"$body")
+alarm_entries=$(jq '[.widgets[] | select(.type == "alarm") | .properties.alarms[]] | length' <<<"$body")
+used=$((metric_lines + alarm_entries))
+check "Dashboard metrics + alarms ≤ 40 (free tier ≤ 50)" "$([[ "$used" -le 40 ]] && echo "true ($used)" || echo "false ($used)")" "true ($used)"
+# 儀表板列出的告警＝實際所有 brewline-<env>-* 告警（新增告警忘了加到儀表板就失敗）
+# The dashboard's alarms must equal the account's brewline-<env>-* alarms (catches a new alarm left off).
+check "Dashboard alarms = account alarms" \
+  "$(jq -c '[.widgets[] | select(.type == "alarm") | .properties.alarms[] | split(":alarm:")[1]] | sort' <<<"$body")" \
+  "$(jq -c '[.MetricAlarms[].AlarmName] | sort' <<<"$alarms")"
+# 儀表板列出的 DLQ＝實際所有 brewline-<env>-*-dlq 佇列 / The dashboard's DLQs must equal the account's *-dlq queues.
+check "Dashboard DLQs = account DLQs" \
+  "$(jq -c '[.widgets[] | .properties.metrics // [] | .[] | select(.[0] == "AWS/SQS") | .[3]] | sort' <<<"$body")" \
+  "$(aws sqs list-queues --queue-name-prefix "brewline-${env_name}-" --region "$region" --output json \
+      | jq -c '[(.QueueUrls // [])[] | split("/")[-1] | select(endswith("-dlq"))] | sort')"
 
 rule=$(aws events describe-rule --name "brewline-${env_name}-stock-low" --event-bus-name "brewline-${env_name}" --region "$region" --output json)
 check "StockLow rule state" "$(jq -r .State <<<"$rule")" "ENABLED"
