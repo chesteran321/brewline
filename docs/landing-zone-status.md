@@ -1436,7 +1436,7 @@ P3 決定 4 的實作；PR3 決定 1–3 皆 A（Project `docs/session-notes/202
 ## 12. v0.1 文件需要修改的地方 / Required Updates to v0.1 Docs
 
 
-> **P3 文件 PR（決定 7）**：✅ ＝ 已套用到該文件（PR 1 `docs/p3f1-architecture`，2026-12-21：01、02、09、10、11、14；PR 2 `docs/p3f2-modules`，2026-12-21：03、04、05、06、07）。其餘（12、13）在 PR 3。
+> **P3 文件 PR（決定 7）**：✅ ＝ 已套用到該文件（PR 1 `docs/p3f1-architecture`，2026-12-21：01、02、09、10、11、14；PR 2 `docs/p3f2-modules`，2026-12-21：03、04、05、06、07；PR 3 `docs/p3f3-crosscutting`：12、13）。
 
 | 文件 | 修改 |
 |---|---|
@@ -1450,8 +1450,8 @@ P3 決定 4 的實作；PR3 決定 1–3 皆 A（Project `docs/session-notes/202
 | ✅ 11 §3.2 | COST-020 告警閾值依實際；分帳號預算以 CLI 建立；Email 驗證要求 |
 | ✅ 11 §3.3 | Budget Actions 實際設定；「下週期自動解除」改為待實測 |
 | ✅ 12 §2 | `pii` 控制移除「Macie 一次性掃描」 |
-| 13 §4 | 新增 RB-SEC-03 break-glass；RB-COST-01 解除方式；RB-DR-01 區域 SCP 調整 |
-| 13 §6 | 每季加入 break-glass 測試 |
+| ✅ 13 §4 | 新增 RB-SEC-03 break-glass；RB-COST-01 解除方式；RB-DR-01 區域 SCP 調整 |
+| ✅ 13 §6 | 每季加入 break-glass 測試 |
 | ✅ 14 | 加入 §11 的 ADR 與 RSK-013（ADR-018、ADR-019 已加入，PR #6；ADR-030、ADR-031、ADR-032 於 2026-11-20 加入） |
 | ✅ 02 §3 | Dev PITR 改為開啟（ADR-019） |
 | ✅ 02 §4 | CDK 結構改為 `infra/app/{bin,lib/stacks,lib/aspects,scripts,test}` |
