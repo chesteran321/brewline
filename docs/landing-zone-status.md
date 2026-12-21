@@ -918,6 +918,7 @@ GSI1（2026-11-12，訂貨 A1a，PR #13、#16）：
 - **Dev 端到端**：smoke test 烘焙的批次已自動投影；經 CloudFront 讀取 200，欄位剛好是白名單、沒有租戶／訂單／Email。Prod 尚無烘焙批次（`⏭`，S2d 之後才有）。
 - 告警：Dev、Prod 都是 **10 個**（當時以為是每帳號的免費額度上限；2026-11-20 確認免費額度是**全組織**共用，§5、ADR-030 D9 修訂）。
 - **Free 方案帳單證據**（2026-11-20，管理帳號 Cost Explorer，`SERVICE = AWS WAF`，每日＋`USAGE_TYPE`）：Dev 11-18 USD 0.165、11-19 USD 0.011、11-20 **0**；Prod 11-18 USD 0.160、11-19 USD 0.022、11-20 **0**。用 `UsageQuantity` 反推：11-19 的 `Global-WebACLV2` Dev 0.00139 月（× 720 ≈ **1 小時**）、Prod 0.00278 月（≈ 2 小時，Prod 晚 1 小時訂閱，與 #73 部署順序一致）；`Global-RuleV2` 3 條 × 1/720 同樣是 1 小時。→ 訂閱後 web ACL 與規則**不再按時計費**；訂閱前的一次性費用兩個環境合計約 USD 0.36。Cost Explorer 的日期是 **UTC**，且會回頭補前幾天的金額（`Estimated: True` 表示尚未結算）。
+- **WAF 封鎖＋防列舉實測**（2026-12-21 P3，Dev Admin CloudShell，docs/04 §10）：規則讀回 `limit 300`／`IP`／`window 300`／`Block`；對照 `/` 200（09:39:29Z）→ 約 50 秒送 400 個亂數 `v1/<token>.json` → **400 個全部 `404`＋同一個 body 雜湊**（防列舉）→ `/` 09:40:33Z 仍 200、**09:40:43Z 變 404**（被擋，403 → 404 頁）→ sampled requests（規則 `RateLimitPerIp`）`population 1`、`BLOCK`、URI `/`；`BlockedRequests` 09:40 Sum 1 → 400 個 token 請求**全部被放行**（真的不存在才回 404），封鎖在超過門檻後約 20 秒才生效 → 5 分鐘後 `/` 回 200（反向：自動解除）。**判讀**：速率規則不是即時的，短時間突發會比門檻多送一些（本次 +100）；被擋與找不到的回應相同，所以只能用 WAF 的 sampled requests／指標確認封鎖，不能看 HTTP 狀態碼。
 
 - 教訓（2026-11-19）：**第一次 Dev 部署成功，但 `verify-ops-stack.sh` 擋下：Dev 告警 11 個（免費額度 10，ADR-030 D9）**，Prod 被跳過。原本投影函數有 DLQ 與 Errors 兩個告警；失敗重試後一定進 DLQ，Errors 告警是重複的 → 移除。Dev 現在剛好 10 個：**之後新增告警前要先合併或移除既有的**（status §13）。
 - 教訓（2026-11-19）：第二次 Dev 部署 **trace 驗證 39 項中 38 ✅、1 ❌**：`POST rejected = 404 (expected 403)`。CloudFront 對只允許 GET／HEAD 的行為回 403，但我們設定的「403 → 404」錯誤回應同樣套用在它上面 → 回 404。這是期望的行為（所有拒絕都長得一樣），是驗證的預期值寫錯；改成檢查 404 且內容與亂數 token 相同。
@@ -1586,6 +1587,7 @@ P3 決定 4 的實作；PR3 決定 1–3 皆 A（Project `docs/session-notes/202
 | ✅ 2026-12-21 | P3 PR 2：Dev、Prod GitHub OIDC provider＋角色 `cdk import`（#139），CLI 補 `env`／`module` 標籤 → drift `IN_SYNC`；CI `gha-readonly` 重跑成功（§10.28） |
 | ✅ 2026-12-21 | 匯入後 Deploy 的 `gha-deploy-dev`、`gha-deploy-prod` 實際扮演成功：#140 run `50717556393`、#143 run `50739035060`（§10.28、§10.29） |
 | ✅ 2026-12-21 | P3b 可觀測性（§10.29，PR #142、#143）：每環境儀表板＋API 5xx 告警；Dev／Prod 0 ❌；Dev 通知正向／反向；儀表板組織 2 個 |
+| ✅ 2026-12-21 | docs/04 驗收補測（Dev）：WAF 速率規則實際封鎖、400 個亂數 token 同一個 404（§10.19）；10,000 次的驗收改為「門檻以上的探測」（同一 IP 送 10,000 次會被規則擋下，原條件做不到） |
 | 2026-12-22 後 | Cost Explorer（管理帳號 BillingViewer）：`DashboardsUsageHour-Basic` 金額 0；`AlarmMonitorUsage` 隨告警 28 個增加（§5、§10.29） |
 | ✅ 2026-12-20 | Dependabot #130–#135（#132 由 Dependabot 關閉）：#131 接受 `OrderTimeout` 角色信任政策移除 `aws:SourceAccount`；`trace` 的 `aws-eusc` Mapping 之後每次 diff 都會顯示（無害，§10.28） |
 | Prod 出現 FAILED 控制項時 | 確認 Prod 的 CSPM finding 會在 Security 帳號產生事件並寄信（§10.27 未實測項目） |
