@@ -33,8 +33,9 @@
 
 - **狀態 Status**：Accepted
 - **背景 Context**：多區主動備援（Global Tables、雙區 API）會使成本與複雜度倍增。
-- **決策 Decision**：Prod 單區（ap-northeast-1）；DR 以 IaC 重建 + PITR 還原，RTO 4 小時。
-- **後果 Consequences**：符合預算；以半年一次的跨區演練驗證 RTO。擴展路徑見 [01 §10](01-architecture.md)。
+- **決策 Decision**：Prod 單區（**ap-east-2**，ADR-009）；DR 以 IaC 重建 + PITR 還原，RTO 4 小時。演練區 **ap-northeast-1**（Prod 帳號、`env=drill`，演練前暫時放寬 `scp-region-restrict`，ADR-033）。
+- **後果 Consequences**：符合預算；以半年一次的跨區演練驗證 RTO（第一次排在 2027-01，RB-DR-01）。擴展路徑見 [01 §10](01-architecture.md)。
+- **更正（2026-12-21）**：v0.1 寫 Prod 在 ap-northeast-1、演練在 ap-southeast-1，實際依 ADR-009 與 status §2。
 
 ### ADR-005 WAF 採 CloudFront 固定費率 Free 方案 / WAF via CloudFront Flat-rate Free Plan
 
@@ -64,7 +65,7 @@
 - **決策 Decision**：
   - **GuardDuty**：全部 4 個帳號，ap-east-2＋us-east-1（委派管理員 Security）；S3 保護只開台北；不開 EBS Malware、Runtime、EKS、RDS、Lambda、AI Protection 等擴充。管理帳號 EBS Malware 是已知例外（無法停用；沒有 EC2，費用 0）。
   - **Security Hub CSPM**：只有 Prod 啟用 FSBP v1.0.0；Security 帳號是委派管理員，**不啟用任何標準**；Dev、Management 不訂閱。
-  - **Config**：Prod 連續記錄（57 種，`Config.1`）、Dev 每日記錄 8 種；Security、Management 不記錄。
+  - **Config**：Prod 連續記錄（57 種，`Config.1`；**2026-12-21 加 `AWS::SQS::Queue`、`AWS::AutoScaling::LaunchConfiguration` → 59 種**，FSBP 新控制項 `SQS.3`、`AutoScaling.3` 需要，ADR-033）、Dev 每日記錄 8 種；Security、Management 不記錄。
   - **E2**：Dev Config 維持每日記錄，2027-01-05 月度檢視時依 12 月費用再評估。
 - **實測（2026-12-03）**：GuardDuty 過去 30 天預估每月約 USD 0.75（台北 0.62、us-east-1 0.13）→ 每年約 9；CSPM Prod 約 70 次 `ComplianceCheck`／天（USD 0.001／次）→ 約 25；Config 11 月 Prod 0.98、Dev 1.48 → 約 12、18。合計每年約 **USD 64**，低於門檻 USD 90（status §7–§9）。
 - **更正（E1）**：Security 帳號的 CIS v1.2.0、FSBP 原以為已停用，實際仍啟用（停用被 `scp-baseline` 擋下、沒有讀回）→ 每天約 32 次評估（每年約 11.5，更正前合計約 76）。2026-12-03 暫時放寬 SCP 約 6.5 分鐘停用並還原（status §9）。
@@ -73,10 +74,10 @@
 
 ### ADR-009 主要區域選擇 / Primary Region Selection
 
-- **狀態 Status**：Proposed
+- **狀態 Status**：**Accepted**（P0 查證後定案；原 Proposed、暫定 ap-northeast-1）
 - **背景 Context**：東京區域服務完整；台北區域（ap-east-2）延遲最低，但服務可用性與價格需確認。
-- **決策 Decision（暫定）**：採用 ap-northeast-1；P0 階段確認台北區域是否提供本專案所需全部服務與價格。
-- **後果 Consequences**：若台北區域服務齊全且價格相近，可改為主要區域並更新 SCP。
+- **決策 Decision**：主要區域 **ap-east-2（台北）**；全域服務 us-east-1（CloudFront 憑證與 web ACL、帳單）；DR 演練 ap-northeast-1（平時被 SCP 拒絕）。查證結果：本專案 28 項服務 27 項可用，Macie 除外（RSK-013）。
+- **後果 Consequences**：`scp-region-restrict` 只允許 ap-east-2、us-east-1。台北的限制與因應（Macie、CloudShell、Security Hub finding aggregator、EventBridge Pipes／Archive、Config 不記錄 IAM 與 ApiGatewayV2、CDK 內建區域資料誤判）記在 status §2；新增資源類型前用 `describe-type` 初篩、Dev 測試 stack 實測。
 
 ### ADR-010 DynamoDB 單表 + IAM 層租戶隔離 / Single Table with IAM Tenant Isolation
 
@@ -98,6 +99,36 @@
 - **背景 Context**：Free plan 帳號在期滿時會被關閉，且不能使用 CloudFront 固定費率方案；Organizations 成員帳號也不適用 Free plan 福利。
 - **決策 Decision**：Management 帳號以 Paid plan 建立，依靠 Budgets 與 SCP 控制成本。
 - **後果 Consequences**：可長期運作並使用全部服務；成本控制責任完全落在本專案的治理設計上。
+
+### ADR-013 Identity Center 單一區域 / Single-region Identity Center
+
+- **狀態 Status**：Accepted
+- **決策 Decision**：IAM Identity Center 只在 ap-east-2（組織執行個體）。
+- **後果 Consequences**：不用多區域（需要多區域 KMS CMK，每年約 USD 24）；區域故障時以管理帳號 break-glass 使用者登入（RB-SEC-03）。
+
+### ADR-014 CloudTrail 用 SSE-S3 / CloudTrail with SSE-S3
+
+- **狀態 Status**：Accepted
+- **決策 Decision**：組織 trail 的日誌 bucket 用 SSE-S3，不用 KMS。
+- **後果 Consequences**：KMS 每個日誌檔一次請求、持續計費；保護改由跨帳號存放（Security 帳號）＋Object Lock GOVERNANCE 365 天＋`scp-baseline` 保護 bucket 設定達成。
+
+### ADR-015 Security Hub CSPM 用本機組態 / CSPM Local Configuration
+
+- **狀態 Status**：Accepted
+- **決策 Decision**：Security 帳號為委派管理員，使用本機組態，不用中央組態。
+- **後果 Consequences**：台北不支援 finding aggregator，不能當主區域；改用 us-east-1 當主區域會把政策套到 us-east-1、造成 Config 未啟用的失敗項。標準逐帳號啟用（只有 Prod FSBP）。
+
+### ADR-016 CDK cfn-exec 使用預設 Admin / Default Admin for CDK Execution Role
+
+- **狀態 Status**：Accepted
+- **決策 Decision**：CDK bootstrap 的 `cfn-exec-role` 使用預設 AdministratorAccess。
+- **後果 Consequences**：作品集取捨；仍受 SCP 限制。正式環境應改為自訂最小權限。
+
+### ADR-017 Landing Zone 步驟 5–12 以主控台／CLI 手動建置 / Manual Landing Zone Steps 5–12
+
+- **狀態 Status**：Accepted；P3 起部分改由 `infra/landing-zone` 管理（ADR-033）
+- **決策 Decision**：為學習目的，Landing Zone 步驟 5–12（成員帳號、SCP／RCP、Budgets、CloudTrail、GuardDuty、Config、Security Hub、OIDC、bootstrap）以主控台與 CLI 建置，偏離 P-04。
+- **後果 Consequences**：每一步記錄在 status，以讀回比對與正向＋反向測試驗證；之後可以 CDK 匯入或重建。P3 匯入了 GitHub OIDC，新建了 Security 帳號偵測資源；SCP、RCP、Budgets、Identity Center、Config recorder 仍是手動。
 
 ### ADR-018 共用資料層：每帳號 1 把 CMK + DynamoDB 單表（TableV2）/ Shared Data Layer: One CMK per Account + Single Table (TableV2)
 
@@ -317,6 +348,7 @@
   - **D8 排程與重現性**：台北 08:05–19:05 每小時；冪等鍵＝hash(種子, 日期, 小時, 序號)；重現性以 dry-run 計畫雜湊驗證（SIM-F-009）。
   - **D9 監控**：不建自訂指標；預期沒達成就讓函數失敗 → `Errors` 告警。原為「每帳號告警 ≤ 10（免費額度）」。
     - **D9 修訂（2026-11-20）**：CloudWatch 告警免費額度 10 個是**全組織**共用（含管理帳號；Free Tier 頁 `Global-CW:AlarmMonitorUsage` 實測），每帳號 ≤ 10 的前提不成立 → 改為管控組織總數、告警費預算 ≤ USD 2／月、每環境 ≤ 13（P2 每模組一個 DLQ 告警，ADR-032 D8）；**不合併 DLQ**（共用 DLQ 的告警在 ALARM 期間會遮蔽其他來源的新失敗）。`verify-ops-stack.sh`、`verify-simulator-stack.sh` 的上限改為 ≤ 13。
+    - **D9 再修訂（2026-12-21，P3b）**：每環境上限 13 → **14**（加 `brewline-<env>-api-5xx`），組織 28、告警費約 USD 1.8／月，仍 ≤ USD 2（ADR-033、status §10.29）。
 - **後果 Consequences**：
   - 沒有新的固定費用（SecureString Standard 免費、排程與 Lambda 在免費額度內）；P2 完成後組織告警約 26 個、每月約 USD 1.6。
   - 改 `config.ts` 的 `simulator.seed` 會產生新的一批租戶；改產生器權重會讓同一小時重跑得到 422。
@@ -420,11 +452,35 @@
     - 驗證結果：到岸成本與 Python `decimal` 相同（誤差 0）；Dev 老化 7 封信、D7 不重寄；基準表 checksum Dev（12-17）＝Prod（12-18）；日曆區間獨立重算＝基準表；Prod 12-18 `weather_anomaly ok`（status §10.26）。
     - 替代方案：同時做前端、查詢時跑 Athena；關務署每月手動上傳；Step Functions 每日工作流、擴充擷取函數；Prod 隱藏價格區塊、改用其他來源；路由放 procurement stack；海運費、關稅率給預設值；基準期 1981–2010 或用近 10 年、天氣異常也通知；入庫實體（要新增資料與 API）；每天都通知、寫 DynamoDB 記錄已通知；GetItem＋`StringEqualsIfExists`（不帶投影的請求可能繞過白名單）；回補 1991-01-01 起（1 月前 29 天只有 29 年）、2/29 併入 2/28 樣本（`years` 38）。
 - **後果 Consequences**：
-  - 告警：P2a 後每環境 11、P2b 後 12（2026-11-21 實測；P2c、P2d 不新增）、P2e 後 13（2026-12-14 實測）；組織合計 26（每月約 USD 1.6），P2f 不新增（沒有新的告警資源；每次部署的 `verify-ops-stack.sh` 仍通過）。ADR-030 D9 改為管控組織總數、告警費 ≤ USD 2／月，`verify-ops-stack.sh` 與 `verify-simulator-stack.sh` 上限 ≤ 13（不變條件，不寫死目前數量）。
+  - 告警：P2a 後每環境 11、P2b 後 12（2026-11-21 實測；P2c、P2d 不新增）、P2e 後 13（2026-12-14 實測）；組織合計 26（每月約 USD 1.6），P2f 不新增（沒有新的告警資源；每次部署的 `verify-ops-stack.sh` 仍通過）。ADR-030 D9 改為管控組織總數、告警費 ≤ USD 2／月，`verify-ops-stack.sh` 與 `verify-simulator-stack.sh` 上限 ≤ 13（不變條件，不寫死目前數量）；P3b 起 ≤ 14（ADR-033）。
   - P2a 本身幾乎不增加費用（告警 +USD 0.10／月／環境）；P2a-2（Firehose）之後增加，開始前先看 Dev 費用（Dev 月預算 2026-11-20 起 USD 10）。
   - Developer 許可集（Dev）新增 Athena（只此 workgroup）、Glue 讀取、lake 讀取、`raw/_smoke/*` 寫入、`kms:ViaService = s3`；Prod 沒有人員查詢路徑。
   - 公開頁的海運資訊全部是模擬資料；真實 AIS 只用於內部覆蓋量測（2026-12-03 結束，不採用）。
 - **替代方案 Alternatives considered**：（P2b）模擬器直接寫 DynamoDB（違反 ADR-011）、偵測器自己 `PutEvents`（白名單變寬、雙寫不一致）、每批次一個固定歷史航程（Prod 沒有持續流量）、排程輪詢位置檔（要自己記錄讀取進度）、新建模擬函數（多一個告警）；aisstream 進 Prod 並公開顯示（無授權、覆蓋不足）；Glue crawler（每次至少 10 分鐘計費、schema 漂移）；pyarrow／Glue job（要 Python 或 Glue 費用）；Lake Formation（改變權限模型）；共用一個 DLQ（D8 修訂前的方案，遮蔽失敗）；Glue 目錄加密（帳號層級副作用）。
+
+### ADR-033 P3 強化：偵測通知、landing-zone app、可觀測性、DR 演練 / P3 Hardening
+
+- **狀態 Status**：Accepted（2026-12-19，決定 1–7、Q1–Q2；2026-12-21，PR3 決定 1–3、d 與重複通知的決定）；P3a、P3c、P3b 已實作（status §10.27–§10.29）；DR 演練 2027-01
+- **背景 Context**：P0–P2 完成後（docs/00 §7），剩下的缺口是：安全發現沒有人會被通知、OIDC 角色不在 IaC、沒有 API 錯誤告警與總覽畫面、DR 從未演練、設計文件與實際建置差距大。限制：年度 USD 300、Serverless、只用公開資料、單人維運。
+- **決策 Decision**：
+  1. **範圍與順序**：a 資安偵測 → c OIDC 進 landing-zone → b 可觀測性 → f 文件；e DR 演練 2027-01；d Config 類型唯讀檢查；採購前端、入庫實體移到 P4 之後。
+  2. **只通知、不自動處置**：Security 帳號 EventBridge 規則：GuardDuty 嚴重度 ≥ 7（ap-east-2、us-east-1 各一）、CSPM `FAILED`＋CRITICAL／HIGH＋`NEW`＋`ACTIVE`（台北）→ SNS → Email；組織層級外部存取 Access Analyzer（委派 Security、只在台北）。
+  3. **`infra/landing-zone` app**：不進 CI，SSO Admin 在 CloudShell 部署；內容為 Security 帳號偵測資源（新建）與 Dev／Prod GitHub OIDC（`cdk import`，全部 Retain）。SCP、RCP、Budgets、Identity Center 維持手動（ADR-017）。
+  4. **可觀測性**：每環境一個儀表板 `brewline-<env>-overview`（≤ 40 個指標，告警各算 1 個；放在 api stack，其他資源以名稱引用）；每環境 +1 告警 `api-5xx`（Sum ≥ 1／5 分鐘、1/1、只用 `ApiId`、`notBreaching`；14 天實測 5xx 為 0）。每環境告警上限 14（ADR-030 D9 再修訂）。
+  5. **DR 帳號與資料**：Prod 帳號、`drill` 環境（ap-northeast-1、`brewline-drill-*`）；Prod 表 `ExportTableToPointInTime` → S3 → 東京 `ImportTable`，東京新 CMK。
+  6. **DR 範圍與通過條件**：只重建 data、auth、ops、events、api（drill 開 smoke test）；RTO ≤ 4 小時（SCP 放寬 → smoke 通過）、RPO ≤ 5 分鐘、匯出與匯入筆數相同、收尾東京資源 0、SCP 讀回與備份相同。
+  7. **文件**：套用 status §12 到 v0.1 文件、修 ADR-004／ADR-009、本 ADR、RB-SEC-03、RB-DR-01、README 導覽；分 3 個 PR。
+  - **Q1**：Security 帳號 SNS 主題**不用 SSE**（帳號沒有 CMK，新建每年 USD 12；`alias/aws/sns` 不能讓 EventBridge 發布）；主題政策只允許 TLS、只允許本帳號 EventBridge 發布、拒絕非服務主體。
+  - **Q2**：PR 1 先建 app 骨架＋偵測（全新、風險低），PR 2 再匯入 OIDC。
+  - **d（2026-12-21）**：Prod `Config.1` 自 2026-12-17 FAILED（FSBP 自動啟用的 `SQS.3`、`AutoScaling.3` 需要新類型）→ recorder 加 `AWS::SQS::Queue`、`AWS::AutoScaling::LaunchConfiguration`（57 → 59），不停用控制項、不隱藏。
+  - **重複通知（2026-12-21）**：沒有處理的 CSPM finding 每次重新評估都會再寄（約每 12 小時）→ 規則不變；處理方式寫進 RB-SEC-01：修正，或把 Workflow 改成 `NOTIFIED`／`SUPPRESSED`（附理由）。
+- **後果 Consequences**：
+  - 年費增加約 USD 2.4（告警 +2）；偵測通知、Access Analyzer、儀表板 2 個（免費 3 個全組織共用）約 0；Config 新增 2 個類型約 USD 0.03（一次）。
+  - 成員帳號（Dev GuardDuty 範例、Prod CSPM `Config.1`）的發現都在 Security 帳號產生事件並寄信（實測）；Admin 也無法偽造通知。
+  - 三個 CI 身分匯入後都已實際使用成功；CI 不能修改自己的身分。
+  - `cdk import` 不套用 stack 標籤、`cdk deploy` 不修正 drift → CLI 補標籤；匯入範本只含 Resources → `BootstrapVersion` 等 diff 殘留到下次資源變更。
+  - 新增告警或 DLQ 時，儀表板清單要一起改（`verify-ops-stack.sh` 以集合相等檢查）。
+- **替代方案 Alternatives considered**：前端放進 P3；自動處置 Lambda；偵測資源用 CLI 建；連 SCP／Budgets 一起匯入；只建儀表板不加告警；OPS-A01–A04 全建；Dev 帳號演練；東京 replica；Security 帳號新建 CMK；EventBridge 只比對第一次出現（做不到，要 Lambda＋狀態）；Security Hub 自動化規則自動 `NOTIFIED`；停用 `SQS.3`／`AutoScaling.3`；隱藏 `Config.1`；每環境 2 個儀表板（超過免費額度）；5xx 錯誤率告警（metric math 計費加倍、低流量時不準）。
 
 ### ADR 範本 / ADR Template
 
@@ -449,17 +505,21 @@
 | RSK-002 | AWS 免費額度或定價政策變更 / Free tier or pricing changes | M | M | 每季複查價格；月度成本檢視 | Chester |
 | RSK-003 | 安全服務實際成本超出預估 / Security services cost overrun | M | M | 試用期實測（2026-12-03：每年約 USD 64，門檻 90）；ADR-008 定案；月度檢視；超過門檻依 11 §7 順序縮減 | Chester |
 | RSK-004 | CloudFront Free 方案額度或規則數不足 / Free plan limits reached | L | M | 監控用量通知；必要時升級 Pro（每月 USD 15） | Chester |
-| RSK-005 | 單人維運，無 24/7 回應 / Single maintainer, no 24/7 | H | L | 自動處置、Budget Actions、低維運架構 | Chester |
+| RSK-005 | 單人維運，無 24/7 回應 / Single maintainer, no 24/7 | H | L | 偵測通知（Security 發現、告警 → Email）、Budget Actions 自動鎖定、低維運架構；**不做自動處置**（ADR-033） | Chester |
 | RSK-006 | 誤解資料授權條款 / License misinterpretation | M | M | DATA-001 未確認不上線；每季授權複查 | Chester |
 | RSK-007 | SCP 設定錯誤導致自己被鎖住 / Locked out by SCP | L | H | 先套用 Dev OU；保留 Management 帳號緊急存取流程 | Chester |
-| RSK-008 | AIS 取樣漏偵測短暫靠港 / Missed short port calls | M | L | 地理範圍加大緩衝；以前後位置推斷 | Chester |
+| RSK-008 | AIS 取樣漏偵測短暫靠港 / Missed short port calls | M | L | 地理範圍加大緩衝；以前後位置推斷；**aisstream 不採用、位置一律來自模擬器（2026-12-03）→ 風險關閉** | Chester |
 | RSK-009 | CQI 資料集授權灰色地帶 / CQI data license ambiguity | M | L | 只用分布；README 註明；必要時改以文獻參數產生 | Chester |
 | RSK-010 | Bedrock 成本失控或不當輸出 / Bedrock cost or unsafe output | L | M | 配額、預算、Guardrails、規則式退路 | Chester |
 | RSK-011 | GitHub 帳號遭入侵影響部署 / GitHub account compromise | L | H | GitHub 強制 MFA；Prod 需人工核准；OIDC 條件限制 | Chester |
 | RSK-012 | 非公開的第三方資料或格式不慎混入 / Non-public third-party data leakage into project | L | H | 限制 C-03；EDI 只依公開規格；提交前自我檢查清單 | Chester |
+| RSK-013 | 主要區域無 Macie，無法自動偵測 S3 中的個資 / No Macie in the primary region | L | L | 個資只存 DynamoDB（聯絡人欄位層級加密）；DATA-011／012 設計層預防；資料湖 DQ 檢查 Email／電話格式 | Chester |
 | RSK-014 | 沒有 WAF，惡意流量只能靠限流與預算控制擋下；execute-api 網址可被直接呼叫 / No WAF; floods are stopped only by throttling and budgets | M | L | ADR-020 的六層控制；Budget Actions；前端上線時加 CloudFront＋WAF 並評估關閉 execute-api 預設端點 | Chester |
 | RSK-015 | 已撤銷的帳號在 access token 到期前仍可呼叫 API；staff MFA 無法由 Cognito 強制 / Revoked users keep API access until token expiry; staff MFA not enforceable per group | M | M | Token **15 分鐘**（A2a）；部署後驗證偵測 staff 未設 TOTP；高風險操作（A2 之後）在 Lambda 再查使用者狀態 | Chester |
 | RSK-016 | A3（取消、逾時釋放）之前，已預留的庫存不會自動釋放；單筆最多可預留 500 kg，可能佔滿某商品全部庫存 / Reserved stock is never released before A3; one order may reserve a product's entire stock | M | M | 只有核准開通的租戶能下單（不開放註冊）；路由限流；`GET /admin/products/{id}/stock` 監看 reserved；A3 加入取消與逾時釋放 | Chester（**A3c／A3d 已緩解**：staff 可取消、未確認訂單 Dev 10 分／Prod 48 小時自動取消並釋放；剩餘風險：48 小時內仍可佔住庫存） |
+| RSK-017 | 自訂 bus 沒有資源政策時，同帳號內有 `events:PutEvents` 的身分可偽造 `brewline.*` 事件 / Forged internal events | L | M | **已緩解（2026-11-17）**：bus 資源政策 Deny 白名單以外的 `PutEvents`；剩餘：SSO Admin 與 CloudFormation 執行角色 | Chester |
+| RSK-018 | 模擬器帳號 custom resource 有 Cognito 管理權限（IAM 無法依群組限制），理論上可把帳號加進 staff / Simulator provisioning role can manage Cognito users | L | M | 只由 CloudFormation 呼叫；修改需 CI 或 Admin；執行中的模擬器函數只有 `AdminInitiateAuth`；驗證腳本檢查模擬帳號不在 staff | Chester |
+| RSK-019 | 公開溯源頁輸出錯誤欄位，洩漏租戶、訂單或貨運識別碼 / Public trace page leaks internal fields | L | M | 寫入時白名單**建構**投影；單元測試與 `verify-trace-stack.sh` 搜尋內部識別碼為 0；讀取路徑沒有資料庫權限 | Chester |
 
 風險清單於每季複查，新增或變更紀錄於 Git 歷史。
 The register is reviewed quarterly; changes are tracked in Git history.
