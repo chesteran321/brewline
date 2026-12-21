@@ -1538,7 +1538,7 @@ P3 的第一步：新的 CDK app **`infra/landing-zone`** 管理組織層級資�
 | ✅ 2026-12-15 | P2e A2 Open-Meteo（§10.25，PR #113）：Dev M1–M4、M7、Prod P2／P3；12-15 第二天自然排程（每點前進一天、重疊數值差異 0） |
 | ✅ 2026-12-14 | P2e A3 IMF（§10.25，PR #114、#115）：API 實測（不需要 key、US cents per pound、`YYYY-Mmm`）；1994-07 +51% → 跳動只檢查 24 個月；Dev M10、Prod P3／P4（IMF 沒有任何資源） |
 | IMF 回覆後 | IMF 書面確認（2026-12-14 寄信給 IMF 的版權窗口）→ 只改 `config.ts` Prod `procurement.sources` 的 PR → Prod backfill＋P2／P3；拒絕或不回覆 → Prod 不開 IMF（P2f 價格區塊維持 `source_not_enabled`、到岸成本要使用者給 FOB）；開啟後下一次 18:10 `coffee_price.status = ok`，不需要改程式；docs/12 DS-02 只記日期與結論 |
-| 2026-12-21 後 | Dev IMF 第一次自然排程（週一 10:35）→ `SnapshotWritten`、與 12-14 快照重疊月份的差異（IMF 會回溯修正，差異屬正常） |
+| ✅ 2026-12-21 | Dev IMF 第一次自然排程（週一 10:35，§10.25）：02:35Z 擷取 `outcome=raw`、46 列（2 序列 × 2025-01～2026-11，2026-12 尚未發布）、quarantine 0；curate `SnapshotWritten`、`Reason_*` 0；`snapshot=2026-12-21` 838 列（1992-01～2026-11）＝12-14，其中 `retrieved_at` 12-14 的 792 列（～2024-12）＋12-21 的 46 列（2025-01～）→ 合併規則正確；重疊月份數值差異 **0**（這週 IMF 沒有回溯修正）；反向：舊快照有、新快照沒有的月份 0；freshness 讀到 `snapshot=2026-12-21`、`checked 3, stale 0`，`now=2027-03-15` → `stale 3`；告警 13 OK、部署後無狀態變化、procurement ERROR 0、`procurement-dlq` 0。教訓：curated 的 `retrieved_at` 是 `timestamp`（raw 是 string），不能用 `from_iso8601_timestamp` |
 | ✅ 2026-12-16 | P2f A1 預先計算（§10.26，PR #122）：Dev M0–M3（對照 Athena 相同）、Prod P1／P2（`coffee source_not_enabled`） |
 | ✅ 2026-12-16 | P2f A2 staff API（§10.26，PR #123）：Dev M4、Prod P3（7 項；Python `decimal` 預算值相同、Prod IMF 序列 422） |
 | ✅ 2026-12-17 | P2f A3 生豆老化（§10.26，PR #124）：Dev M5（信 7 封、D7 不重寄）、Prod P4／P5 |
