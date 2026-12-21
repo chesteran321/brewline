@@ -1,6 +1,8 @@
 # 12 資料治理 / Data Governance
 
 > 相關文件 Related：[05 採購分析](05-module-procurement-analytics.md)｜[06 海運追蹤](06-module-shipment-tracking.md)｜[07 模擬器](07-module-simulator.md)｜[10 資安](10-security.md)
+>
+> **版本 Version**：v0.2（2026-12-21）。DS-02～06、08、11、12 與 §3、§5、§6 已由 P2d／P2e／P2f 依實作修改；本版補 DS-01、DS-09、DS-10 與 §2（status §12）。
 
 ---
 
@@ -8,7 +10,7 @@
 
 | 編號 ID | 來源 Source | 取得方式 Access | 授權重點 License terms | 出處標示 Attribution | 查證 Verified |
 |---|---|---|---|---|---|
-| DS-01 | aisstream.io | WebSocket，免費 API key | 非商業用途（依第三方說明，需讀官方條款）/ Non-commercial (confirm official terms) | 依官方條款 | 部分 Partial |
+| DS-01 | aisstream.io | WebSocket，免費 API key（只在 Dev P2b-spike，2026-11-26～12-03） | **沒有正式使用條款**：官方 2023 年的留言表示目前沒有使用限制、沒有 SLA；BETA；只有岸基 AIS（非洲、南美覆蓋弱） | 依官方條款（未公開任何資料） | 部分 Partial；**不採用**（ADR-032 D2，2026-12-03：6 個出口港只有 PABLB 有資料、執行成功率 69%、連線 30%；stack 刪除、key 撤銷，資料 30 天生命週期刪除，status §10.22） |
 | DS-02 | **IMF Primary Commodity Price System（PCPS）**：`PCOFFOTM`、`PCOFFROB`（US cents per pound；基準價為 ICO 紐約現貨價，IMF 換算月平均）。**取代 FRED** | SDMX 3.0 REST `api.imf.org/external/sdmx/3.0/data/dataflow/IMF.RES/PCPS/…`，**免 key**（2026-12-14 實測）；SDMX-JSON 2.0 | IMF Copyright and Usage：統計資料特別條款點名涵蓋 Primary Commodity Prices，允許下載、擷取、衍生、發布（須顯名、不破壞完整性、商業再利用要申請）；一般條款「系統化下載需書面許可」有模糊地帶 → **Prod 等 IMF 書面確認**（2026-12-14 寄信；回覆只記日期與結論）；LLM 訓練需明確許可（DATA-003）。**FRED 不採用**：FRED 條款 (p) 禁止儲存、快取、併入資料庫（非商業也一樣），API 條款另禁 AI 用途 | 「Source: International Monetary Fund, Primary Commodity Price System (PCPS)」附連結；基準價來源 ICO | 是 Yes（2026-12-13／14；Prod 待書面確認） |
 | DS-03 | Open-Meteo Historical Weather（`archive-api`，**`models=era5`**） | REST，免 key；8 個代表點一次請求。**P2f 1991–2020 基準**：一次性回補 1990-12-02～2020-12-31、只取降雨、每點一個請求（每點約 10,988 ÷ 14 ≈ 785 次計次；回應沒有用量標頭）；2026-12 實測每點 3.6–24.98 秒、約 200 KB | 免費 API 只限非商業；每分鐘 600、每小時 5,000、每日 10,000、每月 300,000 次；資料 CC BY 4.0；上游 ERA5（© ECMWF／Copernicus，CC BY 4.0）；ERA5 延遲約 5–7 天。基準表是計算結果，只在內部 staff API 回傳（DATA-002） | 「Weather data by Open-Meteo.com」附連結；「ERA5 reanalysis, © ECMWF, Copernicus Climate Change Service, accessed via Open-Meteo」 | 是 Yes（2026-12-13） |
 | DS-04 | ECB 參考匯率 | XML / CSV / SDMX，免 key | 可自由使用，須註明 ECB，修改要說明；「僅供參考」。**沒有 TWD、COP、ETB、KES → P2e 不實作** | 「Source: ECB statistics.」 | 是 Yes（2026-12-13，未使用） |
@@ -16,8 +18,8 @@
 | DS-06 | 關務署進出口統計 | data.gov.tw **6053**（每月進出口**總值**，新臺幣千元，沒有 HS、國別）；HS 0901.11 只有互動查詢系統，沒有 API | 政府資料開放授權條款第 1 版；查詢系統的條款未確認 | 依授權條款標示 | 部分 Partial；**不採用**（P2f S2，2026-12-15：到岸成本、價格趨勢用不到進口量；沒有 API；手動上傳要多一套來源、表與 DQ） |
 | DS-07 | CQI 杯測資料集 | GitHub / Kaggle | 程式 MIT；原始資料著作權屬 CQI，僅作分布參考 | README 註明 | 是 Yes（灰色地帶） |
 | DS-08 | DCSA 標準（Track & Trace **2.2.0**；EVENT_DOMAIN 1.0.4、DCSA_DOMAIN 1.0.3） | 官網、SwaggerHub | Apache 2.0（3.0.0 先給會員，依 C-03 不用） | 文件註明版本 | 是 Yes |
-| DS-09 | UN/LOCODE | UNECE 官網 | 待確認 | 待確認 | 否 No |
-| DS-10 | World Port Index | NGA 官網 | 待確認 | 待確認 | 否 No |
+| DS-09 | UN/LOCODE | UNECE 官網 | 授權文字不明確 → **只用種子檔的 10 個代碼**（`services/shipment/seed/ports.json`），並以 WPI 同一列的 UN/LOCODE 欄位交叉比對；不散布代碼表 | 公開頁 `attributions`：`UN/LOCODE`、publisher `UNECE`（`sea` 時，`services/traceability/src/voyage.ts`） | 部分 Partial（P2b，2026-11-21） |
+| DS-10 | World Port Index（NGA Pub. 150，`UpdatedPub150.csv`） | NGA 官網（2026-11-21 網站維護中，由官方維護頁的下載連結取得；版本、Last-Modified、sha256 記在 status §2 與 `ports.json`） | 美國政府作品、**公有領域** | 公開頁 `attributions`：`World Port Index (Pub. 150)`、`NGA`、`public domain`（`sea` 時） | 是 Yes（P2b，2026-11-21） |
 | DS-11 | UN/EDIFACT：UNTDID **D.24A**、UN/ECE Rec 24 **Revision 6.1**、Rec 19 第二版 | UNECE 官方下載頁（版本、網址、sha256 見 [MIG](edi/iftsta-mig.md) §6） | D.24A 有著作權：可在組織內使用、可轉發**原始檔**，**不得修改後散布** → 目錄與代碼表檔不進 repo，只引用實際使用的代碼 | MIG 註明版本與出處 | 是 Yes（P2d，2026-12-07） |
 | DS-12 | GeoNames（經 Open-Meteo Geocoding API 查得）：每個生豆批次一個代表點（`services/procurement/seed/origins.json`） | REST，免 key（2026-12-13 查詢；結果固定在種子檔，執行時不再查） | CC BY 4.0；同名地點要人工確認（「Guji」「Huila」查到的是別處的村落 → 改用 Shakiso、Pitalito） | 「Location data based on GeoNames (CC BY 4.0) via Open-Meteo Geocoding API」 | 是 Yes（P2e） |
 
@@ -32,13 +34,17 @@
 | DATA-005 | 前端設「資料來源」頁集中列出所有出處 / Central attribution page |
 | DATA-006 | 若專案商業化，DS-02（IMF 商業再利用要申請）、DS-03（Open-Meteo 付費方案）須改為付費方案或替換；DS-01 已不使用 / Replace on commercialization |
 
+- DATA-001 實際套用：DS-01 只在 Dev spike；DS-02（IMF）Prod 在書面確認前不啟用（config `procurement.sources`）。
+
 ## 2. 資料分級 / Data Classification
 
 | 等級 Class | 定義 Definition | 範例 Examples | 控制 Controls |
 |---|---|---|---|
 | `public` | 可公開顯示 / Publicly displayable | 溯源頁欄位、商品目錄 | 白名單輸出 |
 | `internal` | 僅內部使用 / Internal only | 訂單、庫存、資料湖、成本資料 | KMS 加密、IAM 限制 |
-| `pii` | 可識別個人 / Personally identifiable | 咖啡廳聯絡人姓名、Email、電話、地址 | CMK 加密、最小化、存取稽核、Macie 一次性掃描 |
+| `pii` | 可識別個人 / Personally identifiable | 咖啡廳聯絡人姓名、Email、電話、地址 | 表層級 CMK＋**欄位層級 KMS 加密**（context `{tenant_id, field}`，ADR-029 D2）、最小化、日誌與事件不含個資 |
+
+- **不做 Macie 掃描**：台北區域沒有 Macie（RSK-013）。改以設計層預防：個資只存 DynamoDB、不進資料湖與事件（DATA-011、DATA-012）。
 
 即使所有個資都是模擬產生，仍依真實個資標準處理，以展示合規設計。
 Even though all PII is synthetic, it is handled as real PII to demonstrate compliant design.
