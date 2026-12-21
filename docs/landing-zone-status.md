@@ -1434,7 +1434,7 @@ P3 決定 4 的實作；PR3 決定 1–3 皆 A（Project `docs/session-notes/202
 ## 12. v0.1 文件需要修改的地方 / Required Updates to v0.1 Docs
 
 
-> **P3 文件 PR（決定 7）**：✅ ＝ 已套用到該文件（PR 1 `docs/p3f1-architecture`，2026-12-21：01、02、09、10、11、14）。其餘（03–07、12、13）在 PR 2、PR 3。
+> **P3 文件 PR（決定 7）**：✅ ＝ 已套用到該文件（PR 1 `docs/p3f1-architecture`，2026-12-21：01、02、09、10、11、14；PR 2 `docs/p3f2-modules`，2026-12-21：03、04、05、06、07）。其餘（12、13）在 PR 3。
 
 | 文件 | 修改 |
 |---|---|
@@ -1458,40 +1458,40 @@ P3 決定 4 的實作；PR3 決定 1–3 皆 A（Project `docs/session-notes/202
 | ✅ 01 §5 | Streams → EventBridge 改為 **Lambda 發布**（台北沒有 Pipes，ADR-026） |
 | ✅ 09 §4.2 | SNS 主題改為每環境 `brewline-<env>-ops-alerts`（CMK 加密）；Email 訂閱手動建立、不進 IaC（A4b） |
 | ✅ 09 §2.3 | Step Functions「Catch 後發布 `WorkflowFailed`」→ `Fail` 狀態＋失敗告警＋規則 DLQ（A3d，ADR-028） |
-| 03 §3 | ORD-F-005 狀態流轉由 staff API 推進（ADR-027），Step Functions 只負責逾時取消（ADR-028），不是整個流程都在 Step Functions |
-| 03 §6 | GSI1 改為**多用途**（`gsi1pk`／`gsi1sk`）：商品 `CATALOG`／`PRODUCT#<id>`、訂單 `STATUS#<status>`／`<created_at>#<order_id>`（ADR-018 修訂）；訂單 sk `ORDER#<ts>#<id>` → **`ORDER#<ULID>`**；新增冪等項目 `IDEMP#<key>`（ADR-025） |
-| 03 §3 | ORD-F-004 不使用 Lambda Powertools Idempotency，改為同一交易內的冪等記錄（ADR-025） |
-| 03 §11 | 跨租戶存取回 **404**（不是 403），證據為應用層日誌＋IAM 探測（A2 決策 D4），不依賴 CloudTrail 資料事件 |
+| ✅ 03 §3 | ORD-F-005 狀態流轉由 staff API 推進（ADR-027），Step Functions 只負責逾時取消（ADR-028），不是整個流程都在 Step Functions |
+| ✅ 03 §6 | GSI1 改為**多用途**（`gsi1pk`／`gsi1sk`）：商品 `CATALOG`／`PRODUCT#<id>`、訂單 `STATUS#<status>`／`<created_at>#<order_id>`（ADR-018 修訂）；訂單 sk `ORDER#<ts>#<id>` → **`ORDER#<ULID>`**；新增冪等項目 `IDEMP#<key>`（ADR-025） |
+| ✅ 03 §3 | ORD-F-004 不使用 Lambda Powertools Idempotency，改為同一交易內的冪等記錄（ADR-025） |
+| ✅ 03 §11 | 跨租戶存取回 **404**（不是 403），證據為應用層日誌＋IAM 探測（A2 決策 D4），不依賴 CloudTrail 資料事件 |
 | ✅ 09 §5、11 §2 | KMS 輪替費用：第一、二次輪替各 +USD 1／月，每把上限 USD 3／月 |
-| 03 §10 | 「聯絡人欄位以 CMK 加密」釐清為表層級 SSE（已完成）＋欄位層級（A2 決定） |
-| 03 §10、09 §1.2 | API Gateway **HTTP API 不能直接掛 WAF**；登入／註冊限流改由 CloudFront 或 Cognito user pool WAF（A1 決定） |
-| 03 §5 | 租戶角色另需 `dynamodb:ConditionCheckItem`（TransactWriteItems）；信任政策需 `sts:TagSession`；`LeadingKeys` 範例的 `TENANT#${tenant_id}*` 結尾 `*` 會讓 `t_1` 存取 `t_12…` → 改 `StringEquals` 完全比對（**已完成**，ADR-024、§10.8） |
-| 03 §4 | ORD-N-003「每租戶 10 req/s」HTTP API 無法原生達成（ADR-021）→ A2 決定 |
-| 03 §7 | 新增 `GET /admin/products/{id}/stock`（staff）；cafe 回應只有 `stock_status`，不含公斤數；`api/openapi.yaml` 已建立 |
-| ✅ 09 §1.2、10 SEC-050；03 §10 待文件 PR 2 | 「登入與註冊 WAF 速率規則」改為 ADR-020 的分層控制 |
+| ✅ 03 §10 | 「聯絡人欄位以 CMK 加密」釐清為表層級 SSE（已完成）＋欄位層級（A2 決定） |
+| ✅ 03 §10、09 §1.2 | API Gateway **HTTP API 不能直接掛 WAF**；登入／註冊限流改由 CloudFront 或 Cognito user pool WAF（A1 決定） |
+| ✅ 03 §5 | 租戶角色另需 `dynamodb:ConditionCheckItem`（TransactWriteItems）；信任政策需 `sts:TagSession`；`LeadingKeys` 範例的 `TENANT#${tenant_id}*` 結尾 `*` 會讓 `t_1` 存取 `t_12…` → 改 `StringEquals` 完全比對（**已完成**，ADR-024、§10.8） |
+| ✅ 03 §4 | ORD-N-003「每租戶 10 req/s」HTTP API 無法原生達成（ADR-021）→ A2 決定 |
+| ✅ 03 §7 | 新增 `GET /admin/products/{id}/stock`（staff）；cafe 回應只有 `stock_status`，不含公斤數；`api/openapi.yaml` 已建立 |
+| ✅ 09 §1.2、10 SEC-050、03 §10 | 「登入與註冊 WAF 速率規則」改為 ADR-020 的分層控制 |
 | ✅ 09 §1.3 | Lite → **Essentials**；「staff 強制 TOTP」→ OPTIONAL＋偵測性檢查；威脅防護不開（需 Plus，FSBP `Cognito.1` 預期失敗） |
 | ✅ 09 §2.1 | CORS：A1 不開；前端改走 CloudFront 同網域 |
 | ✅ 09 §2.2 | Node 24（ADR-023）；保留併發 Dev 5／Prod 10（API）；CodeDeploy canary 延後 |
-| 04 | 依 ADR-031：公開頁改 S3 靜態投影（不經 API Gateway／Lambda）；WAF 來自 CloudFront Free 方案；GSI2 改鄰接清單；QR 對應不另存 `QR#`（存在批次上）；TRC-F-005 延後；**TRC-F-004 由 P2c 實作（§10.23）**：§3 追溯鏈改為「生豆批次 →（推定）貨運 → 烘焙批次」，沒有倉庫入庫實體（G1）；§6 不需要 `LOT#…/SHIP#` 以外的鏈結；§8 白名單 `voyage_summary`／`attributions[]` 改為 `voyage`（`sea`／`domestic`／`none`）＋`attributions`（G3）；TRC-F-006 依船次追溯為已知缺口（目前以 `GET /admin/shipments/{id}` → `GET /admin/trace?lot=` 組合，G4）；新增 `/admin/roasts*`、`/admin/products/{id}/restock`、`GET /admin/trace?…`（取代 `/admin/trace/{type}/{id}`） |
-| 06 §4、§7 | aisstream 取樣改為每 30 分、256 MB、連線 120 秒（ADR-032 D9）；SHP-N-003 新鮮度 ≤ 35 分；公開頁旅程改用模擬航程（D1）；aisstream 只在 Dev spike（D2） |
-| 05 PRC-F-002 | raw → curated 改用 **Athena UNLOAD**（Step Functions），取代 pyarrow（ADR-032 D3） |
+| ✅ 04 | 依 ADR-031：公開頁改 S3 靜態投影（不經 API Gateway／Lambda）；WAF 來自 CloudFront Free 方案；GSI2 改鄰接清單；QR 對應不另存 `QR#`（存在批次上）；TRC-F-005 延後；**TRC-F-004 由 P2c 實作（§10.23）**：§3 追溯鏈改為「生豆批次 →（推定）貨運 → 烘焙批次」，沒有倉庫入庫實體（G1）；§6 不需要 `LOT#…/SHIP#` 以外的鏈結；§8 白名單 `voyage_summary`／`attributions[]` 改為 `voyage`（`sea`／`domestic`／`none`）＋`attributions`（G3）；TRC-F-006 依船次追溯為已知缺口（目前以 `GET /admin/shipments/{id}` → `GET /admin/trace?lot=` 組合，G4）；新增 `/admin/roasts*`、`/admin/products/{id}/restock`、`GET /admin/trace?…`（取代 `/admin/trace/{type}/{id}`） |
+| ✅ 06 §4、§7 | aisstream 取樣改為每 30 分、256 MB、連線 120 秒（ADR-032 D9）；SHP-N-003 新鮮度 ≤ 35 分；公開頁旅程改用模擬航程（D1）；aisstream 只在 Dev spike（D2） |
+| ✅ 05 PRC-F-002 | raw → curated 改用 **Athena UNLOAD**（Step Functions），取代 pyarrow（ADR-032 D3） |
 | ✅ 09 §3.4 | Firehose 只用於訂單事件（ADR-032 D6）；Glue 由 CDK 定義＋partition projection，不用 crawler（D4） |
-| 06 §4、§7、12 DS-01、ADR-007 | aisstream 結論（2026-12-03）：不採用，不是任何環境的資料來源；06 的 aisstream 取樣流程只剩歷史意義（位置一律來自模擬器 `source=sim`）；DS-01 補上 spike 實測（§10.22）；ADR-007（AIS 取樣）改為 Superseded |
+| ✅ 06 §4、§7、ADR-007；12 DS-01 待文件 PR 3 | aisstream 結論（2026-12-03）：不採用，不是任何環境的資料來源；06 的 aisstream 取樣流程只剩歷史意義（位置一律來自模擬器 `source=sim`）；DS-01 補上 spike 實測（§10.22）；ADR-007（AIS 取樣）改為 Superseded |
 | 12 DS-01、DS-09、DS-10 | DS-01 aisstream 改「部分查證」：官方 2023 留言表示目前無使用限制、無 SLA、無正式條款；只有岸基 AIS，非洲／南美覆蓋弱；DS-09 UN/LOCODE 授權不明確 → 只用 7 個代碼並註明出處；DS-10 World Port Index 為美國政府作品、公有領域 |
 | ✅ 11 COST-021 | Dev 月預算 USD 5 → **10**（2026-11-20，§5） |
 | ✅ 11、ADR-030 D9 | 「每帳號告警 ≤ 10 免費」改為「免費 10 個是全組織共用；告警費 ≤ USD 2／月、每環境 ≤ 13」 |
-| 07 | 依 ADR-030 分階段：S1 租戶＋訂單＋重複下單；生豆／烘焙批次 → S2（溯源）；貨櫃、DCSA、IFTSTA、EDI 異常、`S3 edi/inbound` → S3（P2）。SIM-F-001 不建聯絡人（simulator 沒有 profile scope）；帳號部署時建立、依日期啟用（取代執行時新增）；SIM-F-010 改為訂單項目的 `synthetic: true`（伺服器依 JWT 判定）；SIM-N-001 開關「下一輪生效」；docs/11「預測 100% 自動暫停」改為 `scp-budget-lockdown` 擋 `AdminInitiateAuth`；服務清單去掉 S3／DynamoDB 直接寫入（S1） |
-| 06 §3 | 港口改為 10 個（ADR-032 補充 E1）：出口 DJJIB、KEMBA、COBUN、**GTPRQ**、**PABLB**、**IDBLW**（依生豆批次產地）、BRSSZ（只給 Dev 測試批次）；進口 TWKEL、TWKHH；VNSGN 只給 P2b-spike；TW 批次沒有海運；座標取自 WPI（§2） |
-| 06 §4 | 流程改為：模擬器每 30 分寫 `raw/positions/source=sim/`（真實 AIS 只在 P2b-spike 寫 `source=ais/`）→ S3 → EventBridge（預設 bus）→ 偵測函數**直接讀 raw JSON**（沒有 Transform Lambda、Parquet 等 P2e 的 curate 工作流）→ DynamoDB → Streams → `VesselDeparted`／`VesselArrived`（§10.22）；SHP-F-001 每 15 分 → 30 分（D9）、SHP-F-003 去重改由偵測器的 `last_position_at` |
-| 06 §8 | `SHIP#<voyage_id>` 改為 `SHIP#<shipment_id>`（**貨運**＝一筆訂艙搭一個航次；航次號是屬性）；不用 MMSI，改 `vessel_id = SIMV-nn`；新增邊 `LOT#…/SHIP#…`、`VESSEL#…/VOY#…`（不加 GSI）；運輸事件依 DCSA T&T 2.2.0（只有 `DEPA`／`ARRI`）；航程 **5–30 天**（直航實際值，規格原寫 15–40 天） |
-| 07 SIM-F-004–006 | SIM-F-004 改為「模擬航程」：虛構船名、決定性種子、每批次 28 天一櫃，訂艙經公開 API（不是附在真實航次上，ADR-032 D1）；SIM-F-005 擁有者代碼 `DMQU`（BIC 公開查詢查無）；SIM-F-006 P2b 只產生位置，偵測器產生 `DEPA`／`ARRI`，設備事件（gate-in、裝船、卸船、gate-out）延到 P2d（IFTSTA） |
+| ✅ 07 | 依 ADR-030 分階段：S1 租戶＋訂單＋重複下單；生豆／烘焙批次 → S2（溯源）；貨櫃、DCSA、IFTSTA、EDI 異常、`S3 edi/inbound` → S3（P2）。SIM-F-001 不建聯絡人（simulator 沒有 profile scope）；帳號部署時建立、依日期啟用（取代執行時新增）；SIM-F-010 改為訂單項目的 `synthetic: true`（伺服器依 JWT 判定）；SIM-N-001 開關「下一輪生效」；docs/11「預測 100% 自動暫停」改為 `scp-budget-lockdown` 擋 `AdminInitiateAuth`；服務清單去掉 S3／DynamoDB 直接寫入（S1） |
+| ✅ 06 §3 | 港口改為 10 個（ADR-032 補充 E1）：出口 DJJIB、KEMBA、COBUN、**GTPRQ**、**PABLB**、**IDBLW**（依生豆批次產地）、BRSSZ（只給 Dev 測試批次）；進口 TWKEL、TWKHH；VNSGN 只給 P2b-spike；TW 批次沒有海運；座標取自 WPI（§2） |
+| ✅ 06 §4 | 流程改為：模擬器每 30 分寫 `raw/positions/source=sim/`（真實 AIS 只在 P2b-spike 寫 `source=ais/`）→ S3 → EventBridge（預設 bus）→ 偵測函數**直接讀 raw JSON**（沒有 Transform Lambda、Parquet 等 P2e 的 curate 工作流）→ DynamoDB → Streams → `VesselDeparted`／`VesselArrived`（§10.22）；SHP-F-001 每 15 分 → 30 分（D9）、SHP-F-003 去重改由偵測器的 `last_position_at` |
+| ✅ 06 §8 | `SHIP#<voyage_id>` 改為 `SHIP#<shipment_id>`（**貨運**＝一筆訂艙搭一個航次；航次號是屬性）；不用 MMSI，改 `vessel_id = SIMV-nn`；新增邊 `LOT#…/SHIP#…`、`VESSEL#…/VOY#…`（不加 GSI）；運輸事件依 DCSA T&T 2.2.0（只有 `DEPA`／`ARRI`）；航程 **5–30 天**（直航實際值，規格原寫 15–40 天） |
+| ✅ 07 SIM-F-004–006 | SIM-F-004 改為「模擬航程」：虛構船名、決定性種子、每批次 28 天一櫃，訂艙經公開 API（不是附在真實航次上，ADR-032 D1）；SIM-F-005 擁有者代碼 `DMQU`（BIC 公開查詢查無）；SIM-F-006 P2b 只產生位置，偵測器產生 `DEPA`／`ARRI`，設備事件（gate-in、裝船、卸船、gate-out）延到 P2d（IFTSTA） |
 | 12 DS-09、DS-10 | DS-09 UN/LOCODE：只用種子檔的 10 個代碼，並以 WPI 的 UN/LOCODE 欄位交叉比對；DS-10 WPI：實際取得版本與 sha256 記在 §2 與 `ports.json` |
-| 06 §2、§5、§6、§8–§11 | **P2d 已直接修改 docs/06**（§10.24）：設備事件放 `SHIP#<shipment_id>`（不是 `CNTR#`，H1）；EDI 流程改為單一 Lambda＋quarantine＋`EdiParseFailed`（不是 Step Functions＋SQS DLQ，H3）；SHP-F-006／007、SHP-N-004（兩層冪等，H7）；「5 分鐘內告警」只適用檔案本身的錯誤（H4） |
-| 07 §1–§3、§5 | **P2d 已直接修改 docs/07**：「真實航次」改為模擬航程（ADR-032 D1，H2）；產生流程改為航程產生器＋`positions` 段寫 IFTSTA；異常注入的預期反應改為實際做法（格式錯誤 → quarantine＋通知；late＝實際時間 > 24 小時，H8） |
-| 05 §2–§8 | **P2e 已直接修改 docs/05**（§10.25）：來源改為央行 7232、Open-Meteo ERA5、IMF PCPS（FRED 不用、ECB 不做、關務署延到 P2f）；PRC-F-002 改 Athena UNLOAD 快照；PRC-F-003 兩層 DQ；PRC-N-001 Open-Meteo 官方上限每日 10,000（實際每日 1 次請求）；PRC-N-003 改為快照分區重建；§5 的 FOB 價格來源改 IMF；§6 表名與分區依實作；§8 驗收狀態 |
+| ✅ 06 §2、§5、§6、§8–§11 | **P2d 已直接修改 docs/06**（§10.24）：設備事件放 `SHIP#<shipment_id>`（不是 `CNTR#`，H1）；EDI 流程改為單一 Lambda＋quarantine＋`EdiParseFailed`（不是 Step Functions＋SQS DLQ，H3）；SHP-F-006／007、SHP-N-004（兩層冪等，H7）；「5 分鐘內告警」只適用檔案本身的錯誤（H4） |
+| ✅ 07 §1–§3、§5 | **P2d 已直接修改 docs/07**：「真實航次」改為模擬航程（ADR-032 D1，H2）；產生流程改為航程產生器＋`positions` 段寫 IFTSTA；異常注入的預期反應改為實際做法（格式錯誤 → quarantine＋通知；late＝實際時間 > 24 小時，H8） |
+| ✅ 05 §2–§8 | **P2e 已直接修改 docs/05**（§10.25）：來源改為央行 7232、Open-Meteo ERA5、IMF PCPS（FRED 不用、ECB 不做、關務署延到 P2f）；PRC-F-002 改 Athena UNLOAD 快照；PRC-F-003 兩層 DQ；PRC-N-001 Open-Meteo 官方上限每日 10,000（實際每日 1 次請求）；PRC-N-003 改為快照分區重建；§5 的 FOB 價格來源改 IMF；§6 表名與分區依實作；§8 驗收狀態 |
 | 12 §1、§3、§5、§6 | **P2e 已直接修改 docs/12**：DS-02 改為 IMF PCPS（FRED 不採用）、DS-03 查證細節、DS-04 查證但不實作、DS-05 → data.gov.tw 7232（政府資料開放授權條款第 1 版）、DS-06 查證結果、新增 DS-12 GeoNames；DATA-003 延伸到 IMF；保留與 lineage 例子依實作；DQ 規則加入門檻與「跳動只檢查最近 24 個月」 |
 | 12 §1、§3 | **P2d 已直接修改 docs/12**：DS-08 寫明 DCSA T&T 2.2.0（Apache 2.0）；新增 DS-11（UNTDID D.24A、Rec 24 Rev. 6.1、Rec 19；目錄不進 repo，H6）；EDI 保留改為 archive 365 天、quarantine 90 天、inbound 14 天（H5） |
-| 05 §2–§8 | **P2f 已直接修改 docs/05**（§10.26）：DS-06 關務署不做（S2）；PRC-F-004～008 的實作服務與驗證（API 回應取代畫面檢查，S1）；PRC-F-005「Athena、前端圖表」→ 預先計算 JSON＋staff API（H3）；PRC-F-007「Scheduler、Lambda、SNS」→ 事件 → `ops-alerts`（H2）；§6 `analytics.weather_anomaly`（`region` 分區）→ `brewline_analytics.origin_precip_normals`（鍵 `lot_id`，H1）；§8 到岸成本誤差 ✅（實際 0） |
+| ✅ 05 §2–§8 | **P2f 已直接修改 docs/05**（§10.26）：DS-06 關務署不做（S2）；PRC-F-004～008 的實作服務與驗證（API 回應取代畫面檢查，S1）；PRC-F-005「Athena、前端圖表」→ 預先計算 JSON＋staff API（H3）；PRC-F-007「Scheduler、Lambda、SNS」→ 事件 → `ops-alerts`（H2）；§6 `analytics.weather_anomaly`（`region` 分區）→ `brewline_analytics.origin_precip_normals`（鍵 `lot_id`，H1）；§8 到岸成本誤差 ✅（實際 0） |
 | 12 §1、§3、§6 | **P2f 已直接修改 docs/12**：DS-03 加 1991–2020 基準回補（一次性、計次與耗時實測）；DS-06 改「不採用」並寫原因（S2）；保留：基準表在 `analytics/` 730 天到期 → 2028-11 前重建 |
 
 ---
