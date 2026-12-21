@@ -270,6 +270,8 @@
 - 2026-09-30 之後新增的預算收件人**必須驗證 Email** 才收得到通知。驗證狀態**只能在主控台的預算詳細頁**查看（沒有 CLI）；5 個預算的收件人 2026-11-20 皆 **Verified**（BillingViewer）。
 - **Dev 月預算 USD 5 → 10**（2026-11-20，管理帳號主控台只改金額）：11-01～11-19 Dev USD 2.17，其中 AWS Config 1.19（Dev 每日記錄，隨部署量增加；11-17 單日 0.86）、Route 53 0.50、KMS 0.24、WAF 0.12（S2b→S2c 之間，一次性）；照最近一週推算月底約 USD 5.8 → 會觸發 Dev Budget Action（實際 100% AUTOMATIC 鎖定）。12 月估 USD 4–8（Config、GuardDuty 12-09 試用結束、告警、P2）。Budget Action 與通知是百分比門檻 → 自動變成 USD 10 的 80%／100%。驗證：`describe-budget` → `10.0 USD`、動作仍 `100.0 PERCENTAGE AUTOMATIC STANDBY`、通知前後一致、其他 4 個預算金額未變。降低 Dev Config 費用（排除 Lambda 類型或關閉）留到 2026-12-04 決策點（§13）。
 - **免費額度是組織層級**（2026-11-20 實測，管理帳號 BillingViewer，Free Tier 頁）：`Global-CW:AlarmMonitorUsage`、`Global-Lambda-GB-Second`、`Global-Request`、`Global-StateTransition` 整個組織各只有一列（含管理帳號）→ CloudWatch 告警的 10 個免費額度是**全組織共用**，不是每帳號。告警總數：2026-11-20 管理帳號 2 個舊告警刪除後 Dev 10＋Prod 10 = 20；P2a 後 22；**P2b 後 24**（Dev 12、Prod 12，2026-11-21 `verify-*` 實測；每月約 USD 1.4；P2c、P2d 不新增）；**P2e 後 26**（Dev 13、Prod 13，2026-12-14 部署後 `describe-alarms` 實測；`procurement-dlq-not-empty`，§10.25；約 USD 1.6／月，ADR-030 D9 修訂：告警費 ≤ USD 2／月）。每環境已達上限 13 → P2f 不新增告警（通知走事件 → `ops-alerts`）。**P3b 後 28**（Dev 14、Prod 14，2026-12-21 CI `verify-ops-stack.sh` 實測；`api-5xx`，§10.29）：付費 18 個 × USD 0.10（台北單價，Price List `APE2-CW:AlarmMonitorUsage`）＝約 USD 1.8／月，ADR-030 D9 上限改為每環境 ≤ 14、告警費仍 ≤ USD 2／月。**儀表板**免費額度同為全組織共用：`Global-DashboardsUsageHour-Basic` 3 個、每個 ≤ 50 個指標（超過 50 個指標的儀表板不在免費範圍，每個 USD 3／月）；目前 Dev 1、Prod 1、Security 0、管理帳號 0。Lambda 用量遠低於免費額度；**Step Functions 狀態轉換已接近組織免費 4,000**（2026-12 月初至今 1,804、Free Tier 預測 3,995，2026-12-14 BillingViewer）→ P2e 每月約 +1,600 次，超出部分每千次 USD 0.025（約 USD 0.04／月）。
+- **成本分配標籤（2026-12-21，管理帳號 Admin，P3 文件 PR 1 確認時發現未啟用）**：`update-cost-allocation-tags-status` 啟用 `project`、`env`、`module`（`Errors` `[]`；讀回三者 `Active`、`owner`、`data-class` 仍 `Inactive`）。只對啟用後的費用生效、約 24 小時後 Cost Explorer 才能依標籤分組。同時確認：沒有服務別預算、沒有 CUR／Data Exports（docs/11 COST-022、COST-025 未建立）。
+- **預算的篩選欄位有新舊兩種**（2026-12-21 讀回）：CLI 建立的 `brewline-prod-monthly`、`brewline-security-monthly` 是舊格式 `CostFilters.LinkedAccount`；11-20 在主控台改過金額的 `brewline-dev-monthly` 被轉成 `FilterExpression`（`LINKED_ACCOUNT = 610935435571`，並**排除 Credit／Refund**），組織月預算也是 `FilterExpression`。範圍正確（12-21 本月實際：Dev 3.573 ≠ 組織 7.718）。讀回預算範圍時要同時看兩個欄位，舊欄位是 null 不代表沒有篩選。
 - 預測注意：`get-cost-forecast` 對新帳號回 `DataUnavailableException`；手動推算時固定費用（Route 53、KMS）在月初入帳、部署日 Config 尖峰，不能用線性推估。
 
 | Budget Action | 門檻 | 動作 | 目標 | 核准 | Action ID |
@@ -1431,50 +1433,53 @@ P3 決定 4 的實作；PR3 決定 1–3 皆 A（Project `docs/session-notes/202
 
 ## 12. v0.1 文件需要修改的地方 / Required Updates to v0.1 Docs
 
+
+> **P3 文件 PR（決定 7）**：✅ ＝ 已套用到該文件（PR 1 `docs/p3f1-architecture`，2026-12-21：01、02、09、10、11、14）。其餘（03–07、12、13）在 PR 2、PR 3。
+
 | 文件 | 修改 |
 |---|---|
-| 01 §3 | 帳號結構加入 Workloads › Prod、Dev 子 OU |
-| 01 §8 | 主要區域改 ap-east-2；DR 改 ap-northeast-1；刪除「台北列為評估項目」 |
-| 02 §1 | 步驟 5–12 改為主控台／CLI 手動（ADR-017）；步驟順序 9 → 10 → 9b（Security Hub 在 Config 之後） |
-| 02 §7 | 演練區改 ap-northeast-1，加入「演練前暫時修改 `scp-region-restrict`」 |
-| 09 §3.2 | 「Bucket policy 拒絕非 TLS」改為「由 RCP `EnforceS3Tls` 統一處理」 |
-| 09 §5 | GuardDuty、Security Hub、Config 依 §7–§9 更新；Macie 改「不啟用」；Access Analyzer 可用 |
-| 10 §4.2 | 改為 §4 的實際政策；合併 `scp-baseline`；Root 4/5 |
-| 11 §3.2 | COST-020 告警閾值依實際；分帳號預算以 CLI 建立；Email 驗證要求 |
-| 11 §3.3 | Budget Actions 實際設定；「下週期自動解除」改為待實測 |
+| ✅ 01 §3 | 帳號結構加入 Workloads › Prod、Dev 子 OU |
+| ✅ 01 §8 | 主要區域改 ap-east-2；DR 改 ap-northeast-1；刪除「台北列為評估項目」 |
+| ✅ 02 §1 | 步驟 5–12 改為主控台／CLI 手動（ADR-017）；步驟順序 9 → 10 → 9b（Security Hub 在 Config 之後） |
+| ✅ 02 §7 | 演練區改 ap-northeast-1，加入「演練前暫時修改 `scp-region-restrict`」 |
+| ✅ 09 §3.2 | 「Bucket policy 拒絕非 TLS」改為「由 RCP `EnforceS3Tls` 統一處理」 |
+| ✅ 09 §5 | GuardDuty、Security Hub、Config 依 §7–§9 更新；Macie 改「不啟用」；Access Analyzer 可用 |
+| ✅ 10 §4.2 | 改為 §4 的實際政策；合併 `scp-baseline`；Root 4/5 |
+| ✅ 11 §3.2 | COST-020 告警閾值依實際；分帳號預算以 CLI 建立；Email 驗證要求 |
+| ✅ 11 §3.3 | Budget Actions 實際設定；「下週期自動解除」改為待實測 |
 | 12 §2 | `pii` 控制移除「Macie 一次性掃描」 |
 | 13 §4 | 新增 RB-SEC-03 break-glass；RB-COST-01 解除方式；RB-DR-01 區域 SCP 調整 |
 | 13 §6 | 每季加入 break-glass 測試 |
-| 14 | 加入 §11 的 ADR 與 RSK-013（ADR-018、ADR-019 已加入，PR #6；ADR-030、ADR-031、ADR-032 於 2026-11-20 加入） |
-| 02 §3 | Dev PITR 改為開啟（ADR-019） |
-| 02 §4 | CDK 結構改為 `infra/app/{bin,lib/stacks,lib/aspects,scripts,test}` |
-| 09 §3.1 | 加註：使用 `TableV2`；Streams `NEW_AND_OLD_IMAGES`（A3a）；GSI 依模組逐一新增 |
-| 09 §2.4 | 台北沒有 **Archive and replay** → 以 Logs 規則留存；DLQ 用 SSE-SQS（ADR-026） |
-| 01 §5 | Streams → EventBridge 改為 **Lambda 發布**（台北沒有 Pipes，ADR-026） |
-| 09 §4.2 | SNS 主題改為每環境 `brewline-<env>-ops-alerts`（CMK 加密）；Email 訂閱手動建立、不進 IaC（A4b） |
-| 09 §2.3 | Step Functions「Catch 後發布 `WorkflowFailed`」→ `Fail` 狀態＋失敗告警＋規則 DLQ（A3d，ADR-028） |
+| ✅ 14 | 加入 §11 的 ADR 與 RSK-013（ADR-018、ADR-019 已加入，PR #6；ADR-030、ADR-031、ADR-032 於 2026-11-20 加入） |
+| ✅ 02 §3 | Dev PITR 改為開啟（ADR-019） |
+| ✅ 02 §4 | CDK 結構改為 `infra/app/{bin,lib/stacks,lib/aspects,scripts,test}` |
+| ✅ 09 §3.1 | 加註：使用 `TableV2`；Streams `NEW_AND_OLD_IMAGES`（A3a）；GSI 依模組逐一新增 |
+| ✅ 09 §2.4 | 台北沒有 **Archive and replay** → 以 Logs 規則留存；DLQ 用 SSE-SQS（ADR-026） |
+| ✅ 01 §5 | Streams → EventBridge 改為 **Lambda 發布**（台北沒有 Pipes，ADR-026） |
+| ✅ 09 §4.2 | SNS 主題改為每環境 `brewline-<env>-ops-alerts`（CMK 加密）；Email 訂閱手動建立、不進 IaC（A4b） |
+| ✅ 09 §2.3 | Step Functions「Catch 後發布 `WorkflowFailed`」→ `Fail` 狀態＋失敗告警＋規則 DLQ（A3d，ADR-028） |
 | 03 §3 | ORD-F-005 狀態流轉由 staff API 推進（ADR-027），Step Functions 只負責逾時取消（ADR-028），不是整個流程都在 Step Functions |
 | 03 §6 | GSI1 改為**多用途**（`gsi1pk`／`gsi1sk`）：商品 `CATALOG`／`PRODUCT#<id>`、訂單 `STATUS#<status>`／`<created_at>#<order_id>`（ADR-018 修訂）；訂單 sk `ORDER#<ts>#<id>` → **`ORDER#<ULID>`**；新增冪等項目 `IDEMP#<key>`（ADR-025） |
 | 03 §3 | ORD-F-004 不使用 Lambda Powertools Idempotency，改為同一交易內的冪等記錄（ADR-025） |
 | 03 §11 | 跨租戶存取回 **404**（不是 403），證據為應用層日誌＋IAM 探測（A2 決策 D4），不依賴 CloudTrail 資料事件 |
-| 09 §5、11 §2 | KMS 輪替費用：第一、二次輪替各 +USD 1／月，每把上限 USD 3／月 |
+| ✅ 09 §5、11 §2 | KMS 輪替費用：第一、二次輪替各 +USD 1／月，每把上限 USD 3／月 |
 | 03 §10 | 「聯絡人欄位以 CMK 加密」釐清為表層級 SSE（已完成）＋欄位層級（A2 決定） |
 | 03 §10、09 §1.2 | API Gateway **HTTP API 不能直接掛 WAF**；登入／註冊限流改由 CloudFront 或 Cognito user pool WAF（A1 決定） |
 | 03 §5 | 租戶角色另需 `dynamodb:ConditionCheckItem`（TransactWriteItems）；信任政策需 `sts:TagSession`；`LeadingKeys` 範例的 `TENANT#${tenant_id}*` 結尾 `*` 會讓 `t_1` 存取 `t_12…` → 改 `StringEquals` 完全比對（**已完成**，ADR-024、§10.8） |
 | 03 §4 | ORD-N-003「每租戶 10 req/s」HTTP API 無法原生達成（ADR-021）→ A2 決定 |
 | 03 §7 | 新增 `GET /admin/products/{id}/stock`（staff）；cafe 回應只有 `stock_status`，不含公斤數；`api/openapi.yaml` 已建立 |
-| 09 §1.2、03 §10、10 SEC-050 | 「登入與註冊 WAF 速率規則」改為 ADR-020 的分層控制 |
-| 09 §1.3 | Lite → **Essentials**；「staff 強制 TOTP」→ OPTIONAL＋偵測性檢查；威脅防護不開（需 Plus，FSBP `Cognito.1` 預期失敗） |
-| 09 §2.1 | CORS：A1 不開；前端改走 CloudFront 同網域 |
-| 09 §2.2 | Node 24（ADR-023）；保留併發 Dev 5／Prod 10（API）；CodeDeploy canary 延後 |
+| ✅ 09 §1.2、10 SEC-050；03 §10 待文件 PR 2 | 「登入與註冊 WAF 速率規則」改為 ADR-020 的分層控制 |
+| ✅ 09 §1.3 | Lite → **Essentials**；「staff 強制 TOTP」→ OPTIONAL＋偵測性檢查；威脅防護不開（需 Plus，FSBP `Cognito.1` 預期失敗） |
+| ✅ 09 §2.1 | CORS：A1 不開；前端改走 CloudFront 同網域 |
+| ✅ 09 §2.2 | Node 24（ADR-023）；保留併發 Dev 5／Prod 10（API）；CodeDeploy canary 延後 |
 | 04 | 依 ADR-031：公開頁改 S3 靜態投影（不經 API Gateway／Lambda）；WAF 來自 CloudFront Free 方案；GSI2 改鄰接清單；QR 對應不另存 `QR#`（存在批次上）；TRC-F-005 延後；**TRC-F-004 由 P2c 實作（§10.23）**：§3 追溯鏈改為「生豆批次 →（推定）貨運 → 烘焙批次」，沒有倉庫入庫實體（G1）；§6 不需要 `LOT#…/SHIP#` 以外的鏈結；§8 白名單 `voyage_summary`／`attributions[]` 改為 `voyage`（`sea`／`domestic`／`none`）＋`attributions`（G3）；TRC-F-006 依船次追溯為已知缺口（目前以 `GET /admin/shipments/{id}` → `GET /admin/trace?lot=` 組合，G4）；新增 `/admin/roasts*`、`/admin/products/{id}/restock`、`GET /admin/trace?…`（取代 `/admin/trace/{type}/{id}`） |
 | 06 §4、§7 | aisstream 取樣改為每 30 分、256 MB、連線 120 秒（ADR-032 D9）；SHP-N-003 新鮮度 ≤ 35 分；公開頁旅程改用模擬航程（D1）；aisstream 只在 Dev spike（D2） |
 | 05 PRC-F-002 | raw → curated 改用 **Athena UNLOAD**（Step Functions），取代 pyarrow（ADR-032 D3） |
-| 09 §3.4 | Firehose 只用於訂單事件（ADR-032 D6）；Glue 由 CDK 定義＋partition projection，不用 crawler（D4） |
+| ✅ 09 §3.4 | Firehose 只用於訂單事件（ADR-032 D6）；Glue 由 CDK 定義＋partition projection，不用 crawler（D4） |
 | 06 §4、§7、12 DS-01、ADR-007 | aisstream 結論（2026-12-03）：不採用，不是任何環境的資料來源；06 的 aisstream 取樣流程只剩歷史意義（位置一律來自模擬器 `source=sim`）；DS-01 補上 spike 實測（§10.22）；ADR-007（AIS 取樣）改為 Superseded |
 | 12 DS-01、DS-09、DS-10 | DS-01 aisstream 改「部分查證」：官方 2023 留言表示目前無使用限制、無 SLA、無正式條款；只有岸基 AIS，非洲／南美覆蓋弱；DS-09 UN/LOCODE 授權不明確 → 只用 7 個代碼並註明出處；DS-10 World Port Index 為美國政府作品、公有領域 |
-| 11 COST-021 | Dev 月預算 USD 5 → **10**（2026-11-20，§5） |
-| 11、ADR-030 D9 | 「每帳號告警 ≤ 10 免費」改為「免費 10 個是全組織共用；告警費 ≤ USD 2／月、每環境 ≤ 13」 |
+| ✅ 11 COST-021 | Dev 月預算 USD 5 → **10**（2026-11-20，§5） |
+| ✅ 11、ADR-030 D9 | 「每帳號告警 ≤ 10 免費」改為「免費 10 個是全組織共用；告警費 ≤ USD 2／月、每環境 ≤ 13」 |
 | 07 | 依 ADR-030 分階段：S1 租戶＋訂單＋重複下單；生豆／烘焙批次 → S2（溯源）；貨櫃、DCSA、IFTSTA、EDI 異常、`S3 edi/inbound` → S3（P2）。SIM-F-001 不建聯絡人（simulator 沒有 profile scope）；帳號部署時建立、依日期啟用（取代執行時新增）；SIM-F-010 改為訂單項目的 `synthetic: true`（伺服器依 JWT 判定）；SIM-N-001 開關「下一輪生效」；docs/11「預測 100% 自動暫停」改為 `scp-budget-lockdown` 擋 `AdminInitiateAuth`；服務清單去掉 S3／DynamoDB 直接寫入（S1） |
 | 06 §3 | 港口改為 10 個（ADR-032 補充 E1）：出口 DJJIB、KEMBA、COBUN、**GTPRQ**、**PABLB**、**IDBLW**（依生豆批次產地）、BRSSZ（只給 Dev 測試批次）；進口 TWKEL、TWKHH；VNSGN 只給 P2b-spike；TW 批次沒有海運；座標取自 WPI（§2） |
 | 06 §4 | 流程改為：模擬器每 30 分寫 `raw/positions/source=sim/`（真實 AIS 只在 P2b-spike 寫 `source=ais/`）→ S3 → EventBridge（預設 bus）→ 偵測函數**直接讀 raw JSON**（沒有 Transform Lambda、Parquet 等 P2e 的 curate 工作流）→ DynamoDB → Streams → `VesselDeparted`／`VesselArrived`（§10.22）；SHP-F-001 每 15 分 → 30 分（D9）、SHP-F-003 去重改由偵測器的 `last_position_at` |
@@ -1584,6 +1589,7 @@ P3 決定 4 的實作；PR3 決定 1–3 皆 A（Project `docs/session-notes/202
 | 2026-12-22 後 | Cost Explorer（管理帳號 BillingViewer）：`DashboardsUsageHour-Basic` 金額 0；`AlarmMonitorUsage` 隨告警 28 個增加（§5、§10.29） |
 | ✅ 2026-12-20 | Dependabot #130–#135（#132 由 Dependabot 關閉）：#131 接受 `OrderTimeout` 角色信任政策移除 `aws:SourceAccount`；`trace` 的 `aws-eusc` Mapping 之後每次 diff 都會顯示（無害，§10.28） |
 | Prod 出現 FAILED 控制項時 | 確認 Prod 的 CSPM finding 會在 Security 帳號產生事件並寄信（§10.27 未實測項目） |
+| 2026-12-23 後 | Cost Explorer 可依 `module`／`env` 標籤分組（12-21 啟用，§5）；12-21 之前的費用顯示為 `No tag key`，屬正常 |
 | 下次 Security 帳號 CloudShell 操作時 | `cdk diff brewline-security-access-analyzer` 確認 #138 部署後 `Description`／`BootstrapVersion` 殘留已消失（§10.27、§10.28）；OIDC 兩個 stack 的 `BootstrapVersion` 殘留在下一次資源變更時補上 |
 | ✅ 2026-11-23 | P2b-spike 前置：aisstream API key（本人以 GitHub 登入建立）存 Dev SSM SecureString `/brewline/dev/ais/api-key`（資料層 CMK、Standard、版本 1）；正向 Dev Admin 解密長度正確（不印值）；反向 Developer `--with-decryption` → `kms:Decrypt … no identity-based policy allows`（不解密看得到名稱） |
 | ✅ 2026-11-26 | Developer 許可集加 `AlarmsReadOnly`（`cloudwatch:DescribeAlarms`／`DescribeAlarmHistory`，台北限定，§3） |
