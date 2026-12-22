@@ -1402,6 +1402,25 @@ P3 決定 4 的實作；PR3 決定 1–3 皆 A（Project `docs/session-notes/202
 - **告警大約每分鐘評估一次**（看最近一個 5 分鐘期間）：手動 `set-alarm-state` 只維持到下一次評估；真的出現 5xx 時約 1–2 分鐘內通知。
 - **新建立的告警會在第一次評估時寄 OK 信**（`INSUFFICIENT_DATA → OK`，因為 OK 也接上通知）→ 部署後收到 OK 信是正常的。
 
+### 10.30 Dependabot 與維運調查 / Dependabot Batch and Ops Investigations（P3，2026-12-22，PR #147、#149–#153）
+
+一次只合併、部署一個；每個都 Deploy Dev／Prod 全部通過（Dev ✅ 1033、Prod ✅ 1002、❌ 0）。
+
+| PR | 內容 | 預期 → 實際 |
+|---|---|---|
+| #152 `2611fc5` | `services` aws-sdk 群組 3.1191.0 → 3.1193.0（11 個 client＋`util-dynamodb`） | 約 40 個 Lambda 只有程式碼變更 → 部署後檢查（Dev 10:43 起 3 輪、Prod 14:05 1 輪）：告警 14／非 OK 0、DLQ 10 個全部 0、模擬器 `violation` 0、ERROR 日誌 0（Dev 40 個日誌群組、Prod 38 個） |
+| #153 `6b03e15` | `services` typescript 7.0.2 → 7.1.2 | 只用於 `tsc` 型別檢查（打包是 esbuild）→ 應用 stack `no changes` |
+| #149 `9ffc6b1` | `infra/app` typescript | `cdk.json` 是 `npx tsc && npx tsx bin/app.ts`、`noEmit` → 範本由 `tsx` 產生 → `no changes` |
+| #147 `1f22c63` | `infra/app` aws-cdk CLI 2.1150.0 → 2.1151.0 | CLI 不產生範本 → `no changes`；部署耗時與 #149 無明顯差異（Dev 1,011 vs 954 秒、Prod 725 vs 735 秒） |
+| #151 `3e74753`、#150 `c9c021f` | `infra/landing-zone` typescript、aws-cdk CLI | landing-zone 不進 CI 部署；PR checks（typecheck、test、synth＋cdk-nag）通過；Deploy workflow 沒有路徑篩選 → 每次合併仍跑一次完整部署（結果同上） |
+
+- **每次部署都會更新的 stack**（設計行為）：`pipeline-check`、`simulator`（帳號 custom resource 的 `Commit` 屬性，`simulator-stack.ts`）、Dev `api`（smoke test custom resource）。同一個 commit 重跑時 Dev 會顯示 `no changes`。
+- **Dev 38 vs 40 個日誌群組**：Dev 多 smoke test 與 `ordering-order-tests` 兩個 Dev 專用函數（`api.smokeTest`、`api.orderTests`）。
+- **#153 第一次 Deploy Dev 失敗**：`verify-api-stack.sh` 2 項（`GET /admin/trace`、採購儀表板，不帶 token）回 `000`＝10 秒內沒有回應（`--max-time 10`）；其他 276 項正常、偽造 JWT 仍回 401 → Re-run failed jobs 後兩項都回 401 → 判定 runner 到 API 的暫時性網路問題。若再出現，考慮對 `000` 重試一次（目前不改）。
+- **Dependabot alert #21**（`glob` 13.0.7，`infra/landing-zone`，Moderate、開發用、間接依賴）：`ignore` 缺少 `braceExpandMax` 上限（受影響 `>=13.0.5 <14.0.6`）。jest 元件要求 `glob ^13`，13.x 沒有修補版 → Dependabot 無法自動升級。只在單元測試使用、`ignore` 來自自己的設定、Lambda 打包不含 jest → **決定 A：維持開啟，等 jest 改用 glob 14**，每週檢視（docs/13 §6）。`infra/app`、`services` 的 lockfile 也是 13.0.7，但 GitHub 只對 landing-zone 開 alert（原因未查明）。替代方案：npm `overrides` 強制 glob 14（jest 未宣告支援的主要版本）；以風險可接受關閉（與另外兩個目錄不一致）。
+- **Dev `DataStale` 信調查**（12-21 11:08 台北，`fx_usd_twd_daily` 最後一筆 12-18、門檻 10 天）：每日排程是 11:45 → 11:08 是手動呼叫。Logs Insights：03:08:43Z 實際時鐘 3 個來源 `stale` false → 03:08:55Z（覆寫 `now`）3 個 true → 寄信；03:45Z 每日排程 3 個 false → 判斷邏輯正確（呼叫者與參數不在日誌中）。
+- **CDK 棄用警告**（synth 日誌）：`CfnResource#addDependency`、`aws_events.CfnEventBusPolicy#principal` 將在下一個主要版本移除 → 升級 `aws-cdk-lib` 主要版本前處理（§13）。
+
 ## 11. 新增與修訂的決策 / New & Revised ADRs
 
 | ADR | 標題 | 狀態 | 決策摘要 |
@@ -1601,6 +1620,9 @@ P3 決定 4 的實作；PR3 決定 1–3 皆 A（Project `docs/session-notes/202
 | ✅ 2026-12-22 | Cost Explorer（管理帳號 BillingViewer 主控台，CloudWatch、12-21）：`DashboardsUsageHour-Basic` **USD 0.00**；`APE2-CW:AlarmMonitorUsage` USD 0.05／日（≈ 28 個告警扣除組織免費 10 個，§5、§10.29） |
 | ✅ 2026-12-20 | Dependabot #130–#135（#132 由 Dependabot 關閉）：#131 接受 `OrderTimeout` 角色信任政策移除 `aws:SourceAccount`；`trace` 的 `aws-eusc` Mapping 之後每次 diff 都會顯示（無害，§10.28） |
 | ✅ 2026-12-21 | Prod `Config.1` FAILED → Security 帳號事件 → 寄信（§10.27 未實測項目結案；重複寄信決定 A） |
+| ✅ 2026-12-22 | Dependabot #147、#149–#153 一次一個合併、部署（§10.30）；alert #21（`glob`，landing-zone）決定 A 維持開啟 |
+| 升級 `aws-cdk-lib` 主要版本前 | 處理棄用 API：`CfnResource#addDependency`、`CfnEventBusPolicy#principal`（§10.30） |
+| 每週 | Dependabot alert #21：jest 改用 glob 14 後由 Dependabot PR 修正；`infra/app`、`services` 同樣是 glob 13.0.7（§10.30） |
 | 2026-12-23 後 | Cost Explorer 可依 `module`／`env` 標籤分組（12-21 啟用，§5）；12-21 之前的費用顯示為 `No tag key`，屬正常 |
 | 下次 Security 帳號 CloudShell 操作時 | `cdk diff brewline-security-access-analyzer` 確認 #138 部署後 `Description`／`BootstrapVersion` 殘留已消失（§10.27、§10.28）；OIDC 兩個 stack 的 `BootstrapVersion` 殘留在下一次資源變更時補上 |
 | ✅ 2026-11-23 | P2b-spike 前置：aisstream API key（本人以 GitHub 登入建立）存 Dev SSM SecureString `/brewline/dev/ais/api-key`（資料層 CMK、Standard、版本 1）；正向 Dev Admin 解密長度正確（不印值）；反向 Developer `--with-decryption` → `kms:Decrypt … no identity-based policy allows`（不解密看得到名稱） |
