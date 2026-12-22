@@ -340,6 +340,7 @@
 - 記錄類型（`INCLUSION_BY_RESOURCE_TYPES`）：
   - **Dev：8 種**：`AWS::IAM::Role`、`AWS::IAM::Policy`、`AWS::S3::Bucket`、`AWS::KMS::Key`、`AWS::Lambda::Function`、`AWS::DynamoDB::Table`、`AWS::ApiGatewayV2::Api`、`AWS::ApiGatewayV2::Stage`
   - **Prod：57 種**（2026-11-13）：上述 8 種 ＋ CSPM `Config.1` 要求的 49 種（EC2 VPC／Subnet／SecurityGroup／NetworkAcl／Instance…、CloudFormation::Stack、Cognito::UserPool、Events::EventBus、Athena::WorkGroup、StepFunctions::StateMachine、SNS::Topic、SecretsManager::Secret、ACM::Certificate、RDS／ECS／EFS／ELB／MSK 等）。原因：`Config.1`（CRITICAL）要求記錄所有啟用中控制項需要的類型；缺少時對應控制項只能顯示「不明」。
+  - **Prod：59 種**（2026-12-21 P3d）：57 種＋`AWS::SQS::Queue`、`AWS::AutoScaling::LaunchConfiguration`。原因：FSBP `AutoEnableControls` 自動啟用新控制項（`SQS.3`、`AutoScaling.3`）→ `Config.1` 自 2026-12-17 04:02Z 重新 FAILED（`CONFIG_RECORDER_MISSING_REQUIRED_RESOURCE_TYPES`）。備份 `~/backup-config-recorder-20261221` → `jq` 合併 → `diff` 只多 2 行 → put（07:35Z）→ 讀回＝預期；`list-discovered-resources` SQS 10＝實際 10、LaunchConfiguration 0。費用約 USD 0.03（一次）。
   - **實際記錄到（Prod，2026-11-13 10:54）**：VPC 1、Subnet 3、SecurityGroup 1、NetworkAcl 1（預設 VPC）、CloudFormation::Stack 5、Cognito::UserPool 1、Events::EventBus 1、Athena::WorkGroup 1、Lambda::Function 6；**IAM::Role 0、ApiGatewayV2::Api／Stage 0**（台北限制，見 §2）；RDS 等 0（無資源）。
   - 費用：Config 按**記錄到的設定項目**收費，沒有資源的類型為 0 元。新增 14 個資源 ≈ USD 0.04（一次）；之後主要是每次部署的 stack 變更 ≈ USD 0.4／月。
   - 變更方式：Prod Admin，`describe-configuration-recorders` 備份 → `jq` 只合併 `resourceTypes` → `diff` 確認其他欄位不變 → `put-configuration-recorder`（整份覆寫）。`scp-baseline` 刻意允許 `PutConfigurationRecorder`（§4.1）。
@@ -385,6 +386,8 @@
 
 - 控制項頁面的「不明」＝有資源但缺資料（WARNING）；「無資料」＝CSPM 看不到任何資源。
 - 「已隱藏」只改**工作流程狀態**，finding 的合規狀態仍為 FAILED；資源設定再變動時，同一筆 finding 會更新並保留 SUPPRESSED。但**計算控制項狀態與安全分數時，SUPPRESSED 的 finding 不計入**（2026-11-20 實測：6 個控制項的 finding 全部 SUPPRESSED 後分數 100%；原先以為「隱藏不會提高分數」是錯的）→ 隱藏一定要有寫明的理由，否則就是在灌分數。
+
+**2026-12-17～22 `Config.1` 再次 FAILED（P3d）**：FSBP 自動啟用的新控制項需要新的記錄類型（§8）→ `Config.1` FAILED、`SQS.3`（CRITICAL）與 `AutoScaling.3`（HIGH）WARNING（無法評估）。recorder 補 2 種（12-21 07:35Z）→ 下一輪定期評估 **12-21 16:22Z `Config.1` `PASSED`／`RESOLVED`**（約 9 小時後）；`SQS.3` 10 筆（＝10 個 DLQ）全部 `PASSED`／`RESOLVED`、`AutoScaling.3` 帳號層級 `PASSED`／`RESOLVED`（12-22 Prod Admin 讀回）。教訓：`AutoEnableControls` 會讓分數在沒有任何變更的情況下下降 → 每週檢視（docs/13 §6）；WARNING＝無法評估，不是合規。
 
 **2026-11-19 FSBP 全面整理**（Prod，起點 86%、21 個控制項失敗 → **100%**，2026-11-20 確認）：
 
@@ -1326,6 +1329,11 @@ P3 的第一步：新的 CDK app **`infra/landing-zone`** 管理組織層級資�
 - **Security Hub 每次更新都會送出 `Imported` 事件**（包括封存）→ `RecordState`／`Workflow` 條件是必要的；GuardDuty 封存不改 `UpdatedAt`、不產生事件。
 - 匯入需要明確的 `DeletionPolicy`；匯入範本只含 `Resources`，之後的 `Description`／`BootstrapVersion` 差異不是 drift。
 
+結案（2026-12-21～22，P3d）：
+- **未實測項目完成（真實 finding）**：Prod `Config.1` FAILED（§9）→ Security 帳號（委派管理員）看得到 `062868712468` 的 finding → 規則 `brewline-security-cspm-failed` → Email（`account 062868712468: Config.1 …`）。規則指標 `MatchedEvents`＝`Invocations`：12-19 2（1 為測試）、12-20 2、12-21 1；`FailedInvocations` 無。
+- **重複寄信**：未處理的 `FAILED`＋`NEW` finding 每次重新評估都會送 `Imported` 事件 → 約每 12 小時一封（12-21 00:13、12:18 台北）。**決定 A**：規則不變，處理流程寫進 docs/13 RB-SEC-01（修正，或 Workflow 設成 `NOTIFIED`；`PASSED` 時自動 `RESOLVED`、再 `FAILED` 時自動回 `NEW`）。替代方案：只比對第一次出現（EventBridge 無法比較兩個欄位，要 Lambda＋狀態，違反「只通知」）；自動化規則自動設 `NOTIFIED`（沒人看過就停止提醒）。
+- **驗證停止寄信**：修正後 `Config.1` 於 12-21 16:22Z（台北 00:22）`PASSED`／`RESOLVED` → 原本約 00:15 的重寄沒有出現（信箱搜尋 `Config.1 newer_than:1d`：最後一封 12-21 12:18）。
+
 ### 10.28 P3a／P3c 收尾：Access Analyzer 封存規則、OIDC 匯入、依賴更新 / Analyzer Archive Rules, OIDC Import, Dependency Updates（P3，2026-12-19～21，PR #130、#131、#133–#135、#138、#139）
 
 **Access Analyzer 發現整理與封存規則**（#138 `5192175`，2026-12-20～21，決定 A）：
@@ -1590,9 +1598,9 @@ P3 決定 4 的實作；PR3 決定 1–3 皆 A（Project `docs/session-notes/202
 | ✅ 2026-12-21 | P3b 可觀測性（§10.29，PR #142、#143）：每環境儀表板＋API 5xx 告警；Dev／Prod 0 ❌；Dev 通知正向／反向；儀表板組織 2 個 |
 | ✅ 2026-12-21 | docs/04 驗收補測（Dev）：WAF 速率規則實際封鎖、400 個亂數 token 同一個 404（§10.19）；10,000 次的驗收改為「門檻以上的探測」（同一 IP 送 10,000 次會被規則擋下，原條件做不到） |
 | ✅ 2026-12-21 | docs/07 季節性驗收改為「實際＝dry-run 計畫」逐日比對並實測（Prod 30 天，§10.16） |
-| 2026-12-22 後 | Cost Explorer（管理帳號 BillingViewer）：`DashboardsUsageHour-Basic` 金額 0；`AlarmMonitorUsage` 隨告警 28 個增加（§5、§10.29） |
+| ✅ 2026-12-22 | Cost Explorer（管理帳號 BillingViewer 主控台，CloudWatch、12-21）：`DashboardsUsageHour-Basic` **USD 0.00**；`APE2-CW:AlarmMonitorUsage` USD 0.05／日（≈ 28 個告警扣除組織免費 10 個，§5、§10.29） |
 | ✅ 2026-12-20 | Dependabot #130–#135（#132 由 Dependabot 關閉）：#131 接受 `OrderTimeout` 角色信任政策移除 `aws:SourceAccount`；`trace` 的 `aws-eusc` Mapping 之後每次 diff 都會顯示（無害，§10.28） |
-| Prod 出現 FAILED 控制項時 | 確認 Prod 的 CSPM finding 會在 Security 帳號產生事件並寄信（§10.27 未實測項目） |
+| ✅ 2026-12-21 | Prod `Config.1` FAILED → Security 帳號事件 → 寄信（§10.27 未實測項目結案；重複寄信決定 A） |
 | 2026-12-23 後 | Cost Explorer 可依 `module`／`env` 標籤分組（12-21 啟用，§5）；12-21 之前的費用顯示為 `No tag key`，屬正常 |
 | 下次 Security 帳號 CloudShell 操作時 | `cdk diff brewline-security-access-analyzer` 確認 #138 部署後 `Description`／`BootstrapVersion` 殘留已消失（§10.27、§10.28）；OIDC 兩個 stack 的 `BootstrapVersion` 殘留在下一次資源變更時補上 |
 | ✅ 2026-11-23 | P2b-spike 前置：aisstream API key（本人以 GitHub 登入建立）存 Dev SSM SecureString `/brewline/dev/ais/api-key`（資料層 CMK、Standard、版本 1）；正向 Dev Admin 解密長度正確（不印值）；反向 Developer `--with-decryption` → `kms:Decrypt … no identity-based policy allows`（不解密看得到名稱） |
@@ -1604,7 +1612,7 @@ P3 決定 4 的實作；PR3 決定 1–3 皆 A（Project `docs/session-notes/202
 | ✅ 2026-11-18 | Dependabot 安全警示 2 筆（`minimatch` < 11.0.1，Moderate，只在測試／synth 工具鏈）：PR #63 以 npm `overrides` 升到 11.0.9；`aws-cdk-lib` 內部打包（bundleDependencies）的一份要等新版 → **2026-12-07 #96（aws-cdk-lib 2.278.0）把內部那份從 10.2.6 升到 11.0.9** |
 | ✅ 2026-11-17 | D7②：`scp-budget-lockdown` 加上 `cognito-idp:AdminInitiateAuth`，掛 Dev OU 實測後移除（§4.4） |
 | nodejs26.x GA 後（預計 2026-11 底） | 評估 Lambda 升級到 Node 26（本機、CI、`Runtime`），移除 `LATEST_RUNTIME_ACK`（ADR-023 修訂） |
-| P3（d） | Config 類型：Prod 已記錄 57 種、`Config.1` PASSED（§8、§9）→ 唯讀比對 FSBP 需要的類型（V6）後結案 |
+| ✅ P3（d） | 2026-12-21～22 結案：唯讀比對發現 `Config.1` FAILED → recorder 57 → 59 種 → `Config.1`、`SQS.3`、`AutoScaling.3` 全部 `PASSED`／`RESOLVED`（§8、§9、§10.27） |
 
 ---
 
