@@ -1,6 +1,6 @@
 # Landing Zone 實際狀態 / Landing Zone As-Built Status
 
-> 狀態 Status：**P0、P1 完成；P2a 資料湖基礎、P2a-2 訂單事件、P2b 海運追蹤（訂艙、模擬航程、航程偵測）、P2b-spike aisstream（結論：不採用）、P2c 公開頁海運旅程完成**——CI/CD、共用資料基礎、訂貨模組 A1–A4、模擬器 S1、溯源 S2a–S2d、資料湖基礎 P2a 與訂單事件 P2a-2（§10.21）、海運追蹤 P2b-1／P2b-2（§10.22，ADR-032 補充 E1–E12；Dev 運行觀察 11-23～25 完成）、P2b-spike（§10.22，Dev 7 天，2026-12-03 結束並刪除）；FSBP 100%；ADR-008 定案（2026-12-03，§7–§9）、P2c 公開頁海運旅程（§10.23，TRC-F-004，2026-12-05）、**P2d IFTSTA 設備事件**（§10.24，解析器＋模擬產生器，Dev M0–M7、Prod P1 通過，2026-12-13；Prod 第一組完整序列 P2 待 12-25）、**P2e 採購分析資料管線**（§10.25，央行匯率、Open-Meteo 天氣、IMF 咖啡價格〔Prod 待 IMF 書面確認〕的擷取、curate、資料品質；自然排程 12-14／12-15 通過）、**P2f 採購分析消費端**（§10.26，每日預先計算的 `dashboard.json`＋staff 到岸成本 API、生豆老化通知、1991–2020 天氣異常；前端延後、關務署不做；2026-12-18 Dev、Prod 完成）；**P3 進行中**：P3a 資安偵測通知（§10.27，`infra/landing-zone`、Security 帳號 GuardDuty／CSPM → Email、組織 Access Analyzer，2026-12-19）、Access Analyzer 封存規則與 **P3c GitHub OIDC 匯入**（§10.28，2026-12-21）、**P3b 可觀測性**（§10.29，總覽儀表板＋API 5xx 告警，2026-12-21）/ P0, P1, P2a, P2a-2, P2b, the P2b-spike (aisstream not adopted), P2c, P2d (IFTSTA), P2e (procurement data pipeline) and P2f (procurement consumers) complete; ADR-008 accepted; P3 in progress (P3a security detection, P3c OIDC import, P3b observability)
+> 狀態 Status：**P0、P1 完成；P2a 資料湖基礎、P2a-2 訂單事件、P2b 海運追蹤（訂艙、模擬航程、航程偵測）、P2b-spike aisstream（結論：不採用）、P2c 公開頁海運旅程完成**——CI/CD、共用資料基礎、訂貨模組 A1–A4、模擬器 S1、溯源 S2a–S2d、資料湖基礎 P2a 與訂單事件 P2a-2（§10.21）、海運追蹤 P2b-1／P2b-2（§10.22，ADR-032 補充 E1–E12；Dev 運行觀察 11-23～25 完成）、P2b-spike（§10.22，Dev 7 天，2026-12-03 結束並刪除）；FSBP 100%；ADR-008 定案（2026-12-03，§7–§9）、P2c 公開頁海運旅程（§10.23，TRC-F-004，2026-12-05）、**P2d IFTSTA 設備事件**（§10.24，解析器＋模擬產生器，Dev M0–M7、Prod P1 通過，2026-12-13；Prod 第一組完整序列 P2 待 12-25）、**P2e 採購分析資料管線**（§10.25，央行匯率、Open-Meteo 天氣、IMF 咖啡價格〔Prod 待 IMF 書面確認〕的擷取、curate、資料品質；自然排程 12-14／12-15 通過）、**P2f 採購分析消費端**（§10.26，每日預先計算的 `dashboard.json`＋staff 到岸成本 API、生豆老化通知、1991–2020 天氣異常；前端延後、關務署不做；2026-12-18 Dev、Prod 完成）；**P3 進行中**：P3a 資安偵測通知（§10.27，`infra/landing-zone`、Security 帳號 GuardDuty／CSPM → Email、組織 Access Analyzer，2026-12-19）、Access Analyzer 封存規則與 **P3c GitHub OIDC 匯入**（§10.28，2026-12-21）、**P3b 可觀測性**（§10.29，總覽儀表板＋API 5xx 告警，2026-12-21）、**UI-0 溯源頁改版**（§10.31，ADR-034，2026-12-22）/ P0, P1, P2a, P2a-2, P2b, the P2b-spike (aisstream not adopted), P2c, P2d (IFTSTA), P2e (procurement data pipeline) and P2f (procurement consumers) complete; ADR-008 accepted; P3 in progress (P3a security detection, P3c OIDC import, P3b observability); UI-0 trace page redesign live
 > 作者 Author：Chester Huang
 > **優先順序 Precedence：本文件記錄實際建置結果。與 `docs/00`–`docs/14`（v0.1 初稿）衝突時，以本文件為準。**
 > This document records what was actually built. Where it conflicts with the v0.1 drafts in `docs/00`–`docs/14`, this document wins.
@@ -907,7 +907,7 @@ GSI1（2026-11-12，訂貨 A1a，PR #13、#16）：
 | Free 方案 | `AWS::PricingPlanManager::Subscription`：`CloudFront`／`FREE`／`DEFAULT`，ResourceArns＝distribution＋web ACL | 同左 |
 | DNS | A／AAAA alias → distribution（Dev zone） | Prod zone |
 | 投影函數 | `brewline-<env>-traceability-trace-projector`：規則 `brewline-<env>-trace-project`（`source=brewline.traceability`，`RoastBatchRoasted`／`RoastBatchRecalled`）→ 強一致讀 `ROAST#`／`LOT#`／`PRODUCT#` 的 `META`（只有 `GetItem`、`LeadingKeys` 限定、明確 Deny Scan）→ `PutObject v1/<qr_token>.json`（只能寫 `v1/*`）；DLQ＋DLQ 告警（不另設 Errors 告警：免費額度 10 個，見教訓） | 同左 |
-| 靜態頁 | custom resource `Custom::BrewlineTraceSite`（函數 `…-traceability-site-publisher`，只能寫 5 個固定檔名）：`index.html`、`app.js`、`app.css`、`404.html`、`robots.txt`（`Disallow: /`） | 同左 |
+| 靜態頁 | custom resource `Custom::BrewlineTraceSite`（函數 `…-traceability-site-publisher`，只能寫固定檔名，S2c 5 個、**UI-0 起 11 個**，§10.31）：`index.html`、`app.js`、`app.css`、`404.html`、`robots.txt`（`Disallow: /`） | 同左 |
 | 事件（events stack） | stream publisher 的過濾多一條 `entity = RoastBatch`（MODIFY）；`ROASTED` → `RoastBatchRoasted`，第一次召回 → `RoastBatchRecalled`；detail 只有 `roast_id`、`product_id`、`lot_id`（＋`synthetic`），**不含 QR token** | 同左 |
 
 - **讀取路徑沒有 Lambda／API／DynamoDB**（D2）：列舉 token 只會打到 CloudFront＋S3，回應一律相同的 404，再被 WAF 每 IP 速率規則擋下（TRC-N-004）。
@@ -1421,6 +1421,24 @@ P3 決定 4 的實作；PR3 決定 1–3 皆 A（Project `docs/session-notes/202
 - **Dev `DataStale` 信調查**（12-21 11:08 台北，`fx_usd_twd_daily` 最後一筆 12-18、門檻 10 天）：每日排程是 11:45 → 11:08 是手動呼叫。Logs Insights：03:08:43Z 實際時鐘 3 個來源 `stale` false → 03:08:55Z（覆寫 `now`）3 個 true → 寄信；03:45Z 每日排程 3 個 false → 判斷邏輯正確（呼叫者與參數不在日誌中）。
 - **CDK 棄用警告**（synth 日誌）：`CfnResource#addDependency`、`aws_events.CfnEventBusPolicy#principal` 將在下一個主要版本移除 → 升級 `aws-cdk-lib` 主要版本前處理（§13）。
 
+### 10.31 UI-0：公開溯源頁改版 / UI-0: Public Trace Page Redesign（2026-12-22，ADR-034，PR #156）
+
+| 項目 | 結果（Dev、Prod 相同） |
+|---|---|
+| 首頁 | 沒有溯源碼時顯示簡介與 3 個固定範例批次（`#sample-ethiopia`、`#sample-colombia`、`#sample-taiwan`；靜態檔，不含真實 token）。改版前直接打開只看到「找不到」 |
+| 版面 | 職人風格；航線圖加陸地輪廓（Natural Earth 1:110m，公有領域，DS-13）；每頁可切換中文／EN（`localStorage` 只存語言代碼） |
+| 靜態檔 | 5 → **11 個**：新增 3 個範例 JSON、`land.json`、`title.woff2`、`code.woff2`（字體 OFL 1.1）；總量約 88 KB |
+| AWS 資源 | **沒有新增或刪除**；只改 trace stack 的 3 個：`Custom::BrewlineTraceSite`、發布函數程式碼、它的 IAM policy（多 6 個確切路徑，沒有萬用字元） |
+| 安全 | CSP 只多 `font-src 'self'`；讀取路徑仍沒有 Lambda／API／DynamoDB；有 token 但查不到時仍是同一個訊息（防列舉不變） |
+| 費用 | 不變（Free 方案） |
+
+已驗證（2026-12-22，commit `cf93e6d`，Deploy run `51077029927`）：**Dev ✅ 1039、Prod ✅ 1008、❌ 0**（各比 §10.30 多 6 項＝6 個新檔案回 200）。Prod 由 Chester 核准，台北 22:38 部署完成。
+
+- **正向**（瀏覽器實測）：Prod 首頁與 3 個範例批次、航線圖、中文切換後換頁仍是中文；Dev 首頁與哥倫比亞範例。
+- **反向**（瀏覽器實測）：格式正確但不存在的 token（Dev、Prod）、格式錯誤的 `#abc`（Prod）→ 同一個「找不到這個溯源碼」；CI 另驗證 3 個亂數 token 都是同一個 404。
+- **已知**：網站沒有 `favicon.ico`（改版前就沒有）→ 瀏覽器自動請求時得到 404，分頁沒有圖示；不影響功能（§13）。
+- **已知**：`index.html`、`app.js`、`app.css` 各自快取 5 分鐘，部署後約 5–10 分鐘可能新舊混用。
+
 ## 11. 新增與修訂的決策 / New & Revised ADRs
 
 | ADR | 標題 | 狀態 | 決策摘要 |
@@ -1446,6 +1464,7 @@ P3 決定 4 的實作；PR3 決定 1–3 皆 A（Project `docs/session-notes/202
 | ADR-026 | 事件層：Streams → Lambda → EventBridge | Accepted（2026-11-13） | 台北沒有 Pipes／Archive；自訂 bus、白名單 detail、`event_id` 去重、Logs 規則留存、DLQ SSE-SQS（§10.10） |
 | ADR-031 | 溯源（docs/04）範圍與設計（S2 決策 D1–D9） | Accepted（2026-11-18） | D1 S2＝生豆批次（8 個種子）＋烘焙批次＋QR＋公開頁＋staff 追溯＋召回＋模擬烘焙廠；航程（SHP）、天氣（PRC）、換批、召回寄信延後。D2 公開頁＝S3 預先產生的白名單 JSON 投影（事件觸發），讀取路徑沒有 Lambda／API／DynamoDB。D3 CloudFront 統一費率 **Free 方案**（WAF＋IP 速率限制＋DDoS，`AWS::PricingPlanManager::Subscription`）；快取用 `Cache-Control: max-age=300`；不合格時退回 pay-as-you-go 不掛 WAF。D4 us-east-1 `edge`（ACM、CLOUDFRONT web ACL）→ config → 台北 `trace`（bucket、OAC、distribution、方案訂閱）；describe-type 實測台北可建 Distribution／Subscription、不能建 ACM。D5 鄰接清單，不加 GSI2。D6 `brewline/roastery` scope＋`simulator-roastery` 群組，伺服器端 synthetic 保護。D7 補貨（樂觀鎖）。D8 模擬操作員節奏（同一輪確認 90%、16:05 排烘、隔天烘焙／出貨、2 天後完成）。D9 QR 128-bit、召回 admin only（§10.17）。**2026-11-20 全部實作完成**（S2a–S2d，§10.17–§10.20）。**TRC-F-004 海運旅程於 P2c 實作（2026-12-04，§10.23）**：投影 schema 2 加 `voyage`／`attributions`，仍只由 Roasted／Recalled 觸發 |
 | ADR-032 | P2 資料設計（D1–D12）與資料湖基礎 | Accepted（2026-11-20；P2a、P2a-2、P2b、P2c、P2d、P2e、**P2f** 已實作；P2b-spike 2026-12-03 結束） | D1 公開頁海運旅程用模擬航程（真實港口、虛構船名與貨櫃號、`demo`）；D2 aisstream 只在 Dev spike 7 天、不進 Prod；D3 raw → curated 用 Athena UNLOAD（Step Functions Standard，先清分區）；D4 Glue 由 CDK 定義、partition projection、不用 crawler、不開 Lake Formation；D5 SSE-KMS 沿用資料層 CMK＋Bucket Key；D6 訂單事件經 Firehose 進 `raw/events/`；D7 專用 workgroup（強制設定、Prod 1 GB／Dev 100 MB）；**D8（修訂）每模組一個 DLQ＋告警**（lake／shipment／procurement）；D9 aisstream spike 每 30 分、256 MB、120 秒；D10 儀表板預先計算；D11 溯源頁航跡同源 SVG；D12 EDI（IFTSTA）依 UNECE 公開目錄自行設計。另：Glue 目錄不加密（帳號層級單例）；bucket policy 用 `Null`＋`StringNotEquals`；`describe-type` 判讀規則（§2）。P2a-2：input transformer 結尾 `\n`（Dev 實測通過）、只收兩種訂單事件、不新增告警、Bucket Key 的 KMS 加密內容＝bucket ARN。**P2b 補充 E1–E12（2026-11-21，已實作）**：港口依批次補為 10 個（TW 沒有海運）、只做直航、每批次 28 天一櫃、訂艙走公開 API、位置寫 `raw/positions/source=sim/`、同一個 run 函數＋30 分排程、S3 → EventBridge（L1）、Streams 發布 `Vessel*`、DCSA T&T 2.2.0 只做 `DEPA`／`ARRI`、Dev ×24、虛構識別碼（`DMQU`）、ETA、不回補。**P2b-spike 結論（2026-12-03）**：不採用 aisstream（7 天：執行成功率 69%、連線 30%、握手中位數 24 秒；6 個出口港只有 PABLB 有資料，TWKHH 0）；stack 刪除、key 撤銷，資料由 30 天生命週期刪除；ADR-007 由 D1／D2 取代。**P2c 補充 F1–F9（2026-11-27 定案，2026-12-04 實作，§10.23）**：烘焙批次推定對應「`ata` 早於烘焙日 00:00（台北）的最後一個已抵達貨運」、synthetic 一致；公開欄位最小集合、航跡 ≤ 100 點；只由烘焙／召回事件觸發；`sea`／`domestic`／`none`、不顯示 ETA；航程一律 `demo`；schema 2 不回補；Query 只能取邊的欄位。**P2d 補充 R1–R4、H1–H8、D1–D9（2026-12-07 定案；PR #109、#110，§10.24）**：IFTSTA 依 UNTDID D.24A（SG5）＋Rec 24 Rev. 6.1＋Rec 19、只做報文層；4 種設備狀態 → DCSA `GTIN`／`LOAD`／`DISC`／`GTOT`；設備事件放 `SHIP#`（與運輸事件同一條時間軸）；兩層冪等（檔案雜湊標記＋決定性 `eventID`）；預期失敗 → quarantine＋`EdiParseFailed`（Outbox）→ `ops-alerts`，非預期失敗 → `shipment-dlq`；單一 Lambda、不用 Step Functions；四種異常注入（Prod 0）；不新增告警；目錄與代碼表不進 repo（D.24A 授權）。**P2e 補充 R1、H1–H4、D1–D10（2026-12-13 定案；PR #112–#115，§10.25）**：P2e＝擷取、raw、curate（UNLOAD）、DQ＋quarantine、新鮮度、`procurement-dlq`，消費者在 P2f；FRED 條款禁止儲存 → 改向 IMF PCPS（Prod 等書面確認）；ECB 不做（沒有 TWD）；關務署延到 P2f（沒有 HS 明細 API）；每個生豆批次一個 GeoNames 代表點；單一擷取函數＋每來源排程；正規化 JSONL＋最近視窗；共用 curate construct（Standard、沒有 Lambda、SQL 寫死）；快照分區 `snapshot=<dt>`；兩層 DQ；`PutEvents`＋白名單（`source=brewline.data`）；新鮮度查資料日期；手動注入只在 Dev；S3 → 預設 bus 規則；每環境啟用來源（未啟用的來源沒有任何資源）；IMF 跳動只檢查 24 個月。**P2f 補充 S1–S2、H1–H5、D1–D8（2026-12-15 定案；PR #122–#127，§10.26）**：P2f＝預先計算 JSON＋staff API、前端延後；關務署不做；新增一個 analytics Lambda（不用 Step Functions，H4）＋每日 18:10；來源未啟用的區塊標示 `source_not_enabled`；路由放 api stack、lake 先部署；到岸成本海運費、關稅率必填；天氣基準 1991–2020（ERA5 一次性回補，回補起點 1990-12-02、2/29 不當結束日）；入庫＝最後一筆已抵達貨運的 `ata`（推定）；只在剛跨過門檻那天通知；META 用 Query（GetItem 沒有 `Select`）；不新增告警。詳見 docs/14（§10.21–§10.26） |
+| ADR-034 | 使用者介面：順序、視覺方向與溯源頁改版 | Accepted（2026-12-22；**UI-0 已實作**，§10.31） | 順序：溯源頁改版 → DR 演練（2027-01）→ 訂貨平台前端 → AI 推薦（修訂 ADR-033 決策 1）；平台登入：客戶可連結 Google、內部人員不行（實作時修訂 ADR-022）；見 docs/14 |
 | ADR-030 | 模擬器（docs/07）範圍與設計（S1 決策 D1–D9） | Accepted（2026-11-17） | D1 S1＝租戶＋訂單＋重複下單異常；生豆／烘焙批次 → S2（溯源），貨櫃／DCSA／IFTSTA／EDI 異常 → S3（P2）。D2 專用 `simulator` app client（`ADMIN_USER_PASSWORD_AUTH`）＋每人隨機密碼存 SSM SecureString（CMK）；pre token 限制此 client 只發 scope 給 `simulator` 群組。D3 部署時 custom resource 建 40 個使用者（先啟用 30，每月依日期啟用 1–2）；執行函數只有 `AdminInitiateAuth`。D4 Dev、Prod 都跑（Prod 每天 5–40、Dev 2–6；每筆 1–3 個商品 × 1–5 kg；跳過庫存偏低）；首次部署 `paused`。D5 S1 不推進訂單（逾時取消），S2 再設計烘焙廠操作員。D6 `synthetic: true` 由伺服器依 `cognito:groups` 標記於訂單與事件。D7 `state` 參數只在首次建立時寫入（Dev 可由 Developer 切換）、`config` 由 CDK 管理；`scp-budget-lockdown` 加 `cognito-idp:AdminInitiateAuth`。D8 台北 08:05–19:05 每小時；冪等鍵＝hash(種子, 日期, 小時, 序號)；重現性以 dry-run 計畫雜湊驗證。D9 不建自訂指標；預期失敗即函數錯誤 → `Errors` 告警；每帳號告警 ≤ 10。前置：S0（RSK-017）完成。**D9 修訂（2026-11-20）**：CloudWatch 告警免費額度 10 個是**全組織**共用（含管理帳號；Free Tier 頁 `Global-CW:AlarmMonitorUsage` 實測），每帳號 ≤ 10 的前提不成立 → 改為管控組織總數、告警費預算 ≤ USD 2／月、每環境 ≤ 13（P2 每模組一個 DLQ 告警，ADR-032 D8）；**不合併 DLQ**（§10.20）。**P3b 再修訂（2026-12-21）**：每環境 ≤ 14（加 `api-5xx`，組織 28，約 USD 1.8／月，§10.29） |
 
 | 風險 | 內容 | L | I | 緩解 |
@@ -1609,7 +1628,7 @@ P3 決定 4 的實作；PR3 決定 1–3 皆 A（Project `docs/session-notes/202
 | 2027-01-03 前後 | P2f Prod 第一個 `green_aging.status ok`（L-2026-004 預計到港；之前 7 批 `no_arrival_yet` 屬正常；Prod Admin 只讀，§10.26） |
 | 2027-01-13 後 | docs/05 §8「連續 30 天排程無遺漏」檢查（央行 12-14、天氣 12-15、analytics 12-16 起算；查排程執行紀錄與 `procurement-dlq`） |
 | 2028-11 前 | 重建 `origin_precip_normals`（`analytics/` 730 天到期）；重建前把回補的單點逾時 25 → 45 秒、每批上限 4 → 2 點（12-18 Prod 實測 3.6–24.98 秒、逾時 1 次，§10.26）；或改為這個前綴的生命週期例外 |
-| P4 之後 | P2f 延後項目：採購前端（S1）、入庫實體與公斤數（D6 選項 C）（P3 決定 1） |
+| UI-3；P4 之後 | P2f 延後項目：採購前端（S1，ADR-034 改排在 UI-3）、入庫實體與公斤數（D6 選項 C）（P3 決定 1） |
 | ✅ 2026-12-19 | P3 規劃定案（Project `docs/session-notes/2026-12-19-p3-plan.md`）；P3a 資安偵測（§10.27，PR #129、#136）：管理帳號 Access Analyzer 信任存取＋委派＋服務連結角色、Security 帳號 bootstrap、偵測 stack ×2、分析器匯入；GuardDuty（含 Dev 成員）、CSPM 正向／反向、Admin 偽造通知被擋 |
 | ✅ 2026-12-21 | Access Analyzer 14 筆發現整理：全部是預期的聯合身分存取 → 封存規則（#138）＋`apply-archive-rule` → `ARCHIVED 14`；反向測試角色 `ACTIVE` → 刪除後 `RESOLVED`（§10.28） |
 | ✅ 2026-12-21 | P3 PR 2：Dev、Prod GitHub OIDC provider＋角色 `cdk import`（#139），CLI 補 `env`／`module` 標籤 → drift `IN_SYNC`；CI `gha-readonly` 重跑成功（§10.28） |
@@ -1621,6 +1640,9 @@ P3 決定 4 的實作；PR3 決定 1–3 皆 A（Project `docs/session-notes/202
 | ✅ 2026-12-20 | Dependabot #130–#135（#132 由 Dependabot 關閉）：#131 接受 `OrderTimeout` 角色信任政策移除 `aws:SourceAccount`；`trace` 的 `aws-eusc` Mapping 之後每次 diff 都會顯示（無害，§10.28） |
 | ✅ 2026-12-21 | Prod `Config.1` FAILED → Security 帳號事件 → 寄信（§10.27 未實測項目結案；重複寄信決定 A） |
 | ✅ 2026-12-22 | Dependabot #147、#149–#153 一次一個合併、部署（§10.30）；alert #21（`glob`，landing-zone）決定 A 維持開啟 |
+| ✅ 2026-12-22 | UI-0 公開溯源頁改版（§10.31，PR #156）部署 Dev、Prod 並驗證 |
+| DR 演練後 | UI-1 平台介面設計與 API 缺口 A1–A5（Project `docs/session-notes/2026-12-22-ui-design-plan.md`）→ UI-2 客戶前端 → UI-3 內部人員前端；溯源頁的登入狀態與返回鍵等 UI-2 上線再加 |
+| 下次修改溯源頁時 | 加上網站圖示（favicon，§10.31） |
 | 升級 `aws-cdk-lib` 主要版本前 | 處理棄用 API：`CfnResource#addDependency`、`CfnEventBusPolicy#principal`（§10.30） |
 | 每週 | Dependabot alert #21：jest 改用 glob 14 後由 Dependabot PR 修正；`infra/app`、`services` 同樣是 glob 13.0.7（§10.30） |
 | 2026-12-23 後 | Cost Explorer 可依 `module`／`env` 標籤分組（12-21 啟用，§5）；12-21 之前的費用顯示為 `No tag key`，屬正常 |
