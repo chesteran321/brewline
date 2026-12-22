@@ -18,7 +18,7 @@
     "esbuild": "0.28.2",
     "jest": "^30",
     "tsx": "^4.23.16",
-    "typescript": "~7.0.2"
+    "typescript": "~7.1.2"
   },
   "dependencies": {
     "aws-cdk-lib": "^2.279.0",
