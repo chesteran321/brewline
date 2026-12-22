@@ -180,7 +180,7 @@
 | 每日 Daily | 檢視告警與通知信（`ops-alerts`、Security 帳號、預算、成本異常每日摘要） |
 | 每週 Weekly | Security Hub 中、低嚴重度新發現（不寄信，RB-SEC-01）與 FSBP 分數；GuardDuty 中、低嚴重度發現；Access Analyzer `ACTIVE` 發現；Dependabot PR 與 alerts（一次只合併、部署一個）；儀表板掃一遍（4xx、throttle、DLQ） |
 | 每月 Monthly | 成本檢視（Cost Explorer 依 `module`／`env`）；SLO 錯誤預算（§1）；KMS 輪替狀態 |
-| 每季 Quarterly | **break-glass 登入測試**（RB-SEC-03）；外部資料授權複查（[12](12-data-governance.md)；IMF 書面確認狀態） |
+| 每季 Quarterly | 安全事件演練、負載測試；**break-glass 登入測試**（RB-SEC-03）；外部資料授權複查（[12](12-data-governance.md)；IMF 書面確認狀態） |
 | 每半年 Semi-annually | 跨區 DR 演練（RB-DR-01，第一次 2027-01）；架構與 ADR 複審 |
 | 一次性 One-off | 2028-11 前重建天氣基準表（`analytics/` 730 天到期，status §13） |
 
