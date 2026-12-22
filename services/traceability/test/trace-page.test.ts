@@ -182,6 +182,7 @@ describe('site publisher', () => {
 });
 
 describe('static site files', () => {
+  const SAMPLES = ['sample-ethiopia', 'sample-colombia', 'sample-taiwan'];
   const dir = path.join(__dirname, '..', 'site');
   const read = (f: string) => readFileSync(path.join(dir, f), 'utf8');
 
@@ -214,6 +215,51 @@ describe('static site files', () => {
     for (const k of ['voyageDomestic', 'voyageNone', 'voyageDemo', 'departedOn', 'arrivedOn']) expect(js.split(k + ':').length).toBe(3); // zh + en
     const html = read('index.html');
     for (const id of ['voyage', 'voyage-demo', 'voyage-note', 'voyage-facts', 'voyage-map', 'voyage-sources']) expect(html).toContain(`id="${id}"`);
+  });
+  test('home page (UI-0): shown only without a token; the sample is a fixed file; other hashes keep the same message', () => {
+    const js = read('app.js');
+    expect(js).toContain("if (token === '') { state = 'home'; render(); return; }");
+    expect(js).toContain("if (!sample && !TOKEN.test(token)) { state = 'notFound'; render(); return; }");
+    const html = read('index.html');
+    expect(html).toMatch(/id="home"[^>]* hidden/);
+    // 首頁連結、JS 白名單、發布清單三者一致 / Links, the JS allow-list and the published files agree.
+    const names = [...html.matchAll(/href="#(sample-[a-z]+)"/g)].map((m) => m[1]!);
+    expect(names).toEqual(SAMPLES);
+    expect(js).toContain(`var SAMPLES = ['${SAMPLES.join("', '")}'];`);
+    for (const n of names) expect(Object.keys(SITE_FILES)).toContain(`${n}.json`);
+    // 每個 data-i18n 都有中、英文 / Every data-i18n key has zh and en text.
+    for (const [, k] of html.matchAll(/data-i18n="([^"]+)"/g)) expect(js.split(new RegExp(`\\b${k}: '`)).length).toBe(3);
+  });
+  test.each(SAMPLES)('%s.json has exactly the public projection shape, is labelled demo, and carries no internal fields', (n) => {
+    const demo = JSON.parse(read(`${n}.json`));
+    const r = buildProjection(roast({ synthetic: true }), lot, product, demo.voyage, NOW);
+    if (r.kind !== 'publish') throw new Error('expected publish');
+    expect(Object.keys(demo).sort()).toEqual(Object.keys(JSON.parse(JSON.stringify(r.body))).sort());
+    expect(Object.keys(demo.lot).sort()).toEqual(Object.keys(r.body.lot).sort());
+    expect(demo.voyage).toEqual((r.body as { voyage: unknown }).voyage);
+    expect(demo.attributions).toEqual(r.body.attributions);
+    expect(demo.demo).toBe(true);
+    for (const f of ['tenant', 'ROAST#', 'LOT#', 'L-2026', 'qr_token', 'price', '"kg"']) expect(read(`${n}.json`)).not.toContain(f);
+  });
+  test('samples cover both oceans and a domestic lot', () => {
+    const v = SAMPLES.map((n) => JSON.parse(read(`${n}.json`)).voyage);
+    expect(v.map((x) => x.kind)).toEqual(['sea', 'sea', 'domestic']);
+    expect(v[0].pod.code).toBe('TWKEL');
+    expect(v[1].pod.code).toBe('TWKHH');
+  });
+  test('land.json is a plain SVG path with its source, small enough for the custom resource payload', () => {
+    const raw = read('land.json');
+    const land = JSON.parse(raw);
+    expect(land).toMatchObject({ source: 'Natural Earth 1:110m', license: 'public domain' });
+    expect(land.d).toMatch(/^[Mlz0-9 -]+$/);
+    expect(raw.length).toBeLessThan(60_000);
+    // 台灣與歐亞大陸要在 0 度的那一份（不是平移 360 度之外）/ Every ring starts within one turn.
+    for (const [, x] of land.d.matchAll(/M(-?\d+) /g)) expect(Math.abs(Number(x))).toBeLessThanOrEqual(3600);
+    // 反向：沒有橫跨地圖的線段（跨 180° 的島嶼要先連續化）/ Negative: no segment spans the map.
+    for (const ring of land.d.split('M').slice(1)) {
+      const n = ring.split('l')[1].match(/-?\d+/g).map(Number);
+      for (let i = 0; i < n.length; i += 2) expect(Math.abs(n[i])).toBeLessThan(1800);
+    }
   });
   test('robots.txt disallows everything (token pages are not for indexing)', () => {
     expect(read('robots.txt')).toBe('User-agent: *\nDisallow: /\n');

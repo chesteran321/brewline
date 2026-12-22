@@ -1,24 +1,104 @@
-:root { color-scheme: light dark; --fg: #222; --bg: #fdfbf7; --muted: #666; --accent: #6b3e26; --warn: #a40000; }
-@media (prefers-color-scheme: dark) { :root { --fg: #eee; --bg: #1c1a18; --muted: #aaa; --accent: #d9a27a; --warn: #ff8a80; } }
-* { box-sizing: border-box; }
-body { margin: 0 auto; max-width: 40rem; padding: 1rem; font: 16px/1.5 system-ui, -apple-system, "Noto Sans TC", sans-serif; color: var(--fg); background: var(--bg); }
-header { display: flex; justify-content: space-between; align-items: center; }
-.brand { font-weight: 700; color: var(--accent); margin: 0; }
-button { font: inherit; padding: .25rem .75rem; border: 1px solid var(--muted); border-radius: .5rem; background: transparent; color: inherit; cursor: pointer; }
-h1 { font-size: 1.5rem; margin: 1rem 0 .5rem; }
-h2 { font-size: 1.1rem; margin: 1.5rem 0 .5rem; color: var(--accent); }
-dl { display: grid; grid-template-columns: max-content 1fr; gap: .25rem 1rem; margin: 0; }
-dt { color: var(--muted); }
-dd { margin: 0; }
-.demo { padding: .5rem .75rem; border: 1px dashed var(--muted); border-radius: .5rem; }
-.recall { padding: .75rem; border: 2px solid var(--warn); border-radius: .5rem; color: var(--warn); margin-top: 1rem; }
-.recall p { margin: .25rem 0 0; }
-.muted { color: var(--muted); }
-footer { margin-top: 3rem; font-size: .85rem; color: var(--muted); }
-.small { font-size: .85rem; }
-.map { margin-top: .75rem; }
-svg.track { display: block; width: 100%; height: auto; max-height: 16rem; border: 1px solid var(--muted); border-radius: .5rem; }
-svg.track .route { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
-svg.track .pol, svg.track .pod { fill: var(--accent); }
-svg.track .pod { fill: var(--fg); }
-svg.track .label { fill: var(--fg); font-family: system-ui, sans-serif; }
+/* 烘豆職人的工作檯：深色陶器、銅、白紙標籤。杯中的顏色跟著烘焙度變。
+   A roaster's bench: dark stoneware, copper, white paper labels. The coffee takes the colour of the roast.
+   標題字體 / Title font: Noto Serif TC 子集 (SIL OFL 1.1), 數字與代碼 / figures and codes: Barlow Condensed (SIL OFL 1.1) — 見 ../fonts/. */
+@font-face { font-family: "Brew Title"; src: url("title.woff2") format("woff2"); font-weight: 700; font-display: swap; }
+@font-face { font-family: "Brew Code"; src: url("code.woff2") format("woff2"); font-weight: 600; font-display: swap; }
+:root {
+  color-scheme: light dark;
+  --ground: #f7f6f4; --paper: #fff; --ink: #221a15; --soft: #6b6058; --line: #dcd6cf; --copper: #9c4f1c; --on-copper: #fff; --fill: #eeebe6;
+  --bench: #231a15; --bench2: #2f241d; --on-bench: #f3ece3; --bench-soft: #c2b3a4; --brass: #d79055;
+  --red: #a3261c; --ok: #3f6a3a; --land: #ddd5ca; --sea: #fbfaf8;
+  --lift: 0 1px 2px #3a24141a, 0 8px 24px #3a241412;
+  --brew: #5d2d15; --brew2: #2c1308; --crema: #b9763c; --crema2: #7c451f;
+}
+@media (prefers-color-scheme: dark) { :root {
+  --ground: #15100d; --paper: #1e1713; --ink: #efe7dd; --soft: #b0a093; --line: #3a2f27; --copper: #dd955b; --on-copper: #20140c; --fill: #2a211b;
+  --bench: #0f0b09; --bench2: #1e1713; --ok: #8fb588; --lift: 0 1px 2px #0006, 0 8px 24px #0004; --land: #3a2f27; --sea: #1a1410;
+} }
+:root[data-roast="light"] { --brew: #9a5423; --brew2: #5f2d0e; --crema: #dca262; --crema2: #a8672f; }
+:root[data-roast="medium-light"] { --brew: #7d411b; --brew2: #48210b; --crema: #cb8b4d; --crema2: #935525; }
+:root[data-roast="medium-dark"] { --brew: #45200f; --brew2: #200d06; --crema: #a4632f; --crema2: #673618; }
+:root[data-roast="dark"] { --brew: #2e150b; --brew2: #140805; --crema: #8a5027; --crema2: #532b13; }
+.cup { display: block; width: 100%; overflow: visible; }
+.c-floor { fill: #a89a88; } .n1 { stop-color: var(--crema2); } .n2 { stop-color: var(--brew2); } .bean-s { fill: #000; opacity: .3; } .bean-c { fill: none; stroke: #000; stroke-opacity: .5; stroke-width: 2.4; stroke-linecap: round; } .bean-l { fill: none; stroke: #fff; stroke-opacity: .22; stroke-width: 2; stroke-linecap: round; }
+.mark { width: 1.35em; height: 1.35em; flex: none; fill: none; stroke: var(--brass); stroke-width: 2; stroke-linecap: round; }
+.ic { width: 24px; height: 24px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
+.s1 { stop-color: #57473c; } .s2 { stop-color: #2b211b; } .k1 { stop-color: #f1ebe2; } .k2 { stop-color: #b5a797; }
+.b1 { stop-color: var(--brew); } .b2 { stop-color: var(--brew2); } .m1 { stop-color: var(--crema2); } .m2 { stop-color: var(--crema); }
+.c-shade { fill: #000; opacity: .28; } .c-line { fill: none; stroke: #7b6656; stroke-width: 1.5; opacity: .6; } .c-wall { fill: #8f8172; }
+.c-swirl { stroke: var(--crema); stroke-width: 3; opacity: .42; } .c-light { stroke: #fff; stroke-width: 5; opacity: .8; }
+
+* { box-sizing: border-box; min-width: 0; }
+[hidden] { display: none !important; }
+body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; font: 16px/1.65 system-ui, -apple-system, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif; color: var(--ink); background: var(--ground); overflow-x: hidden; }
+main { flex: 1; }
+.defs { position: absolute; }
+.wrap { width: 100%; max-width: 66rem; margin-inline: auto; padding-inline: 1.25rem; }
+h1, .brand { font-family: "Brew Title", "Noto Serif TC", "Songti TC", serif; font-weight: 700; }
+h1 { font-size: clamp(2.1rem, 5.4vw, 3.4rem); line-height: 1.2; margin: 0; text-wrap: balance; }
+h2 { font-size: 1.2rem; line-height: 1.4; margin: 0; } h3 { font-size: 1.1rem; margin: 0 0 .35rem; } p { margin: 0; }
+a:focus-visible, button:focus-visible { outline: 3px solid var(--brass); outline-offset: 3px; }
+
+.hero { background: radial-gradient(48rem 34rem at 76% 38%, #5a402f 0, transparent 72%) var(--bench); color: var(--on-bench); overflow: hidden; }
+header { display: flex; justify-content: space-between; align-items: center; padding-block: 1rem; }
+.brand { font-size: 1.35rem; } .brand a { display: inline-flex; align-items: center; gap: .5rem; color: inherit; text-decoration: none; }
+.lang { display: flex; border: 1px solid #6d5a4b; border-radius: 6px; overflow: hidden; }
+.lang button { font: inherit; font-size: .95rem; min-height: 44px; padding: 0 .95rem; border: 0; background: transparent; color: var(--bench-soft); cursor: pointer; }
+.lang [aria-pressed="true"] { background: var(--on-bench); color: #221a15; }
+.scene { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); align-items: center; gap: 2rem; }
+.words { padding-block: 2.5rem 4rem; }
+.scene .cup { max-width: 27rem; margin: -.5rem auto -3.5rem; }
+.lead { font-size: 1.15rem; margin-top: 1rem; max-width: 30em; color: var(--bench-soft); text-wrap: pretty; }
+#samples-title { margin-top: 2rem; font-size: 1rem; font-weight: 500; color: var(--bench-soft); }
+.samples { list-style: none; margin: .6rem 0 0; padding: 0; max-width: 32rem; }
+.samples a { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 1rem; padding: .75rem 1rem; min-height: 48px; margin-bottom: .5rem; border-radius: 8px; background: #ffffff12; color: inherit; text-decoration: none; transition: background .2s; }
+.samples a:hover { background: #ffffff20; } .samples a::after { transition: transform .2s; } .samples a:hover::after { transform: translateX(4px); }
+.samples b { min-width: 7.5rem; } .samples span { flex: 1 1 14rem; color: var(--bench-soft); } .samples a::after { content: "→"; color: var(--brass); }
+.samples a:hover b { color: var(--brass); }
+.note { font-size: .9rem; color: var(--soft); margin-top: .75rem; } .hero .note { color: var(--bench-soft); }
+#status { font-size: 1.3rem; }
+/* 找不到：杯子是空的 / Not found: an empty cup. */
+:root[data-state="notFound"] .liquid, :root[data-state="error"] .liquid { display: none; }
+
+#home { padding-block: 3rem 4rem; }
+.steps { list-style: none; margin: 1.25rem 0 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.25rem; }
+.steps li { background: var(--paper); border-radius: 12px; padding: 1.4rem 1.5rem 1.6rem; box-shadow: var(--lift); }
+.steps .ic { width: 34px; height: 34px; stroke: var(--copper); margin-bottom: .75rem; }
+.about { margin-top: 3.5rem; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 1rem 2rem; }
+
+/* 重點數字 / Headline figures */
+.key-band { background: var(--bench2); color: var(--on-bench); position: relative; }
+.key { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1rem; margin-block: 0; padding-block: 1.25rem; }
+.key div + div { border-left: 1px solid #5c493b; padding-left: 1.25rem; }
+.key dt { color: var(--bench-soft); font-size: .92rem; } .key dd { font-family: "Brew Code", "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif; font-weight: 600; font-size: 1.9rem; line-height: 1.25; }
+
+#trace { padding-block: 2.25rem 4rem; display: grid; gap: 1.5rem; }
+.leg { background: var(--paper); border-radius: 12px; box-shadow: var(--lift); padding: 1.6rem 1.75rem 1.75rem; }
+.leg > div { display: grid; gap: 1.1rem; } .leg .note { margin: 0; } .leg h2 { font-size: 1.3rem; }
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: 1rem 2rem; margin: 0; }
+dt { color: var(--soft); font-size: .92rem; } dd { margin: 0; font-weight: 500; word-break: keep-all; overflow-wrap: anywhere; }
+.ports { display: grid; grid-template-columns: auto minmax(7rem, 1fr) auto; gap: 1.5rem; align-items: start; margin: 0; } .ports:empty { display: none; } .map:empty { margin-top: -1.1rem; }
+.ports dt + dd { font-family: "Brew Code", system-ui, sans-serif; font-weight: 600; font-size: 2rem; line-height: 1.2; } .ports div:last-child { text-align: right; } .ports dd + dd + dd { color: var(--soft); font-weight: 400; }
+.ports div:nth-child(2) { text-align: center; position: relative; } .ports div:nth-child(2) dt + dd { font-size: 1.2rem; line-height: 1.9rem; padding-bottom: .55rem; border-bottom: 2px dashed var(--copper); margin-bottom: .4rem; }
+.map:empty { height: 0; }
+svg.track { display: block; width: 100%; border-radius: 10px; background: #261c17; }
+svg.track .land { fill: #46372c; } svg.track .glow { fill: none; stroke: var(--brass); stroke-width: 10; opacity: .18; stroke-linejoin: round; stroke-linecap: round; } svg.track .route { fill: none; stroke: #e6a468; stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
+svg.track .pol, svg.track .pod { fill: #ffe3c4; stroke: #e6a468; stroke-width: 3; vector-effect: non-scaling-stroke; }
+svg.track .label { fill: #fbeedd; stroke: #261c17; stroke-linejoin: round; paint-order: stroke; font-weight: 600; font-family: "Brew Code", system-ui, sans-serif; }
+.scale { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+.scale span { padding-top: 2.2rem; font-size: .85rem; color: var(--soft); background: linear-gradient(var(--c), var(--c)) top / 100% 1.6rem no-repeat; }
+.scale .on { color: var(--ink); font-weight: 700; position: relative; }
+.scale .on::before { content: ""; box-sizing: border-box; position: absolute; inset: -5px 0 auto; height: calc(1.6rem + 10px); border: 3px solid var(--copper); border-radius: 3px; }
+.scale .light { --c: #b8773c; } .scale .medium-light { --c: #98592a; } .scale .medium { --c: #74401f; } .scale .medium-dark { --c: #512a16; } .scale .dark { --c: #34190f; }
+
+.recall { background: var(--red); color: #fff; } .recall .wrap { padding-block: 1.1rem; } .recall strong { font-size: 1.25rem; }
+footer { background: var(--bench); color: var(--bench-soft); font-size: .9rem; } footer .wrap { padding-block: 1.4rem; }
+
+@media (max-width: 640px) {
+  .scene { grid-template-columns: minmax(0, 1fr); gap: 0; } .words { padding-block: 1rem 0; }
+  .scene .cup { max-width: 17rem; margin: 2rem auto -4.5rem; }
+  .steps { grid-template-columns: minmax(0, 1fr); gap: 1.5rem; } .about { grid-template-columns: minmax(0, 1fr); margin-top: 2.5rem; }
+  .key { grid-template-columns: repeat(2, minmax(0, 1fr)); } .key div:nth-child(3) { border-left: 0; padding-left: 0; } .key dd { font-size: 1.6rem; } .leg { padding: 1.25rem 1.1rem; }
+  .ports { grid-template-columns: 1fr 1fr; gap: 1rem .5rem; } .ports dd + dd + dd { font-size: .9rem; white-space: nowrap; } .ports div:nth-child(2) { grid-row: 2; grid-column: 1 / -1; } .scale span { font-size: .8rem; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

@@ -86,4 +86,5 @@ Each requirement lists *Implemented by* and *Verified by* to enable traceability
 | P1 核心 Core | 第 3–6 週 Weeks 3–6 | 訂貨、溯源、模擬器 |
 | P2 資料 Data | 第 7–9 週 Weeks 7–9 | 採購分析、海運追蹤、資料湖 |
 | P3 強化 Hardening | 第 10–12 週 Weeks 10–12 | 資安偵測、可觀測性、DR 演練、文件 |
-| P4 選配 Optional | 之後 Afterwards | AI 推薦 |
+| P4 介面 Interfaces | P3 之後 After P3 | 訂貨平台：客戶與內部人員前端（ADR-034） |
+| P5 選配 Optional | 之後 Afterwards | AI 推薦 |

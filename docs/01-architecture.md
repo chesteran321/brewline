@@ -208,7 +208,7 @@ See ADR-009 (Accepted); Taipei service gaps are listed in status §2.
 | Lambda 語言 Runtime | TypeScript，Node.js 24（`nodejs24.x`）、arm64（ADR-023）；資料處理以 Athena SQL 完成 |
 | CI/CD | GitHub Actions + OIDC |
 | IaC 安全檢查 IaC scanning | cdk-nag v3＋自訂 Aspect（標籤、資料保護、Lambda、API）；checkov 未導入（已知缺口） |
-| 前端 Frontend | 公開溯源頁（S3 + CloudFront）；咖啡廳／採購前端延到 P4 之後 |
+| 前端 Frontend | 公開溯源頁（S3 + CloudFront，中英文，純 JavaScript）；訂貨平台前端（客戶、內部人員）在 DR 演練之後、AI 推薦之前（ADR-034） |
 | API 規格 API spec | OpenAPI 3.1；物流事件參照 DCSA Track & Trace |
 | 可觀測性 Observability | CloudWatch（每環境總覽儀表板、DLQ／工作流程告警、API 5xx 告警）、X-Ray、Lambda Powertools（status §10.29） |
 

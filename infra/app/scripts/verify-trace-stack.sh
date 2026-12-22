@@ -76,6 +76,12 @@ check "X-Frame-Options" "$(hdr x-frame-options)" "SAMEORIGIN"
 check "Cache-Control" "$(hdr cache-control)" "public, max-age=300"
 check "GET /app.js" "$(code "$base/app.js")" "200"
 check "GET /robots.txt" "$(code "$base/robots.txt")" "200"
+for s in sample-ethiopia sample-colombia sample-taiwan; do
+  check "GET /$s.json (sample batch)" "$(code "$base/$s.json")" "200"
+done
+check "GET /land.json (map outline)" "$(code "$base/land.json")" "200"
+check "GET /title.woff2 (title font)" "$(code "$base/title.woff2")" "200"
+check "GET /code.woff2 (code font)" "$(code "$base/code.woff2")" "200"
 # 反向 / Negative
 random_token() { head -c 16 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=' ; }
 bodies=""

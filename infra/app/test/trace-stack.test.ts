@@ -133,7 +133,7 @@ describe.each(['dev', 'prod'] as const)('TraceStack (%s)', (envName) => {
   test('site publisher writes only the fixed site files (never v1/)', () => {
     const site = statements(t).find((s) => s.Sid === 'WriteSiteFiles')!;
     const res = JSON.stringify(site.Resource);
-    for (const f of ['index.html', 'app.js', 'app.css', '404.html', 'robots.txt']) expect(res).toContain(`/${f}`);
+    for (const f of ['index.html', 'app.js', 'app.css', '404.html', 'robots.txt', 'sample-ethiopia.json', 'sample-colombia.json', 'sample-taiwan.json', 'land.json', 'title.woff2', 'code.woff2']) expect(res).toContain(`/${f}`);
     expect(res).not.toContain('v1/');
     expect(res).not.toContain('/*');
     t.hasResourceProperties('Custom::BrewlineTraceSite', { Files: Match.arrayWith([Match.objectLike({ Key: 'index.html' })]) });
