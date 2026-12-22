@@ -482,6 +482,18 @@
   - 新增告警或 DLQ 時，儀表板清單要一起改（`verify-ops-stack.sh` 以集合相等檢查）。
 - **替代方案 Alternatives considered**：前端放進 P3；自動處置 Lambda；偵測資源用 CLI 建；連 SCP／Budgets 一起匯入；只建儀表板不加告警；OPS-A01–A04 全建；Dev 帳號演練；東京 replica；Security 帳號新建 CMK；EventBridge 只比對第一次出現（做不到，要 Lambda＋狀態）；Security Hub 自動化規則自動 `NOTIFIED`；停用 `SQS.3`／`AutoScaling.3`；隱藏 `Config.1`；每環境 2 個儀表板（超過免費額度）；5xx 錯誤率告警（metric math 計費加倍、低流量時不準）。
 
+### ADR-034 使用者介面：順序、視覺方向與溯源頁改版 / User Interfaces: Order, Visual Direction and the Trace Page
+
+- **狀態 Status**：Accepted（2026-12-22）；修訂 ADR-033 決策 1 的「採購前端移到 P4 之後」
+- **背景 Context**：訂貨、烘焙、海運、採購的 API 都已完成但沒有畫面；唯一的介面是公開溯源頁，直接打開只會看到「找不到」。
+- **決策 Decision**：
+  1. **順序**：溯源頁改版（本 PR）→ DR 演練（2027-01）→ 訂貨平台前端（客戶、內部人員）→ AI 推薦。
+  2. **視覺**：烘豆職人的工作檯（深色陶器、紙白、銅色）；警示紅只用於召回、錯誤與缺貨。所有介面中英文同等支援。
+  3. **溯源頁**：新增首頁與 3 個固定範例批次；航跡圖加陸地輪廓（DS-13）；字體自帶。讀取路徑仍沒有 Lambda／API／DynamoDB（ADR-031 D2）。
+  4. **平台登入（實作時再修訂 ADR-022）**：外部客戶可用 Google 登入，但只限 BrewLine 已開通並連結的帳號；內部人員不能用 Google，維持密碼＋TOTP；不開放個人消費者註冊。
+- **後果 Consequences**：費用不變（Free 方案、S3 多約 60 KB）；沒有新的 AWS 資源或告警。靜態檔以 custom resource 屬性傳遞，總量約 88 KB（base64 約 118 KB），再增加大型檔案前要改用 asset 部署。`index.html`、`app.js`、`app.css` 各自快取 5 分鐘，部署後最多約 5–10 分鐘可能新舊混用。
+- **替代方案 Alternatives considered**：首頁寫死一個 Prod 批次的 token（依賴真實資料）；列出所有批次（違反防列舉）；Google Fonts／地圖圖磚（要放寬 CSP、有第三方請求）；維持前端在 AI 推薦之後。
+
 ### ADR 範本 / ADR Template
 
 ```markdown

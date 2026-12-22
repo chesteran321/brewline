@@ -19,6 +19,15 @@ export const SITE_FILES = {
   'app.css': 'text/css; charset=utf-8',
   '404.html': 'text/html; charset=utf-8',
   'robots.txt': 'text/plain; charset=utf-8',
+  /** 首頁的 3 個範例批次（固定資料，不是任何真實批次）/ Fixed sample batches linked from the home page. */
+  'sample-ethiopia.json': 'application/json; charset=utf-8',
+  'sample-colombia.json': 'application/json; charset=utf-8',
+  'sample-taiwan.json': 'application/json; charset=utf-8',
+  /** 航跡圖的陸地輪廓（Natural Earth 1:110m，公有領域）/ Land outline for the route sketch. */
+  'land.json': 'application/json; charset=utf-8',
+  /** 字體子集（OFL 1.1）：Noto Serif TC、Barlow Condensed / Font subsets. */
+  'title.woff2': 'font/woff2',
+  'code.woff2': 'font/woff2',
 } as const;
 export type SiteKey = keyof typeof SITE_FILES;
 

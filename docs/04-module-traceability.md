@@ -3,7 +3,7 @@
 > 需求前綴 Prefix：TRC｜優先階段 Phase：P1
 > 相關文件 Related：[03 訂貨](03-module-ordering.md)｜[06 海運追蹤](06-module-shipment-tracking.md)｜[12 資料治理](12-data-governance.md)
 >
-> **實作狀態 Status**：S2a–S2d 完成（2026-11-18～20，[status §10.17–§10.20](landing-zone-status.md)，ADR-031）；TRC-F-004 海運旅程於 P2c 完成（2026-12-04，status §10.23）。本文件 v0.2（2026-12-21）依實作更新；§10 驗收於同日補測。
+> **實作狀態 Status**：S2a–S2d 完成（2026-11-18～20，[status §10.17–§10.20](landing-zone-status.md)，ADR-031）；TRC-F-004 海運旅程於 P2c 完成（2026-12-04，status §10.23）。本文件 v0.2（2026-12-21）依實作更新；§10 驗收於同日補測。2026-12-22：頁面重新設計並新增首頁與範例批次（§8.1，ADR-034）。
 
 ---
 
@@ -91,6 +91,15 @@ flowchart LR
 
 一律以白名單**建構**新物件，不是複製後刪減；沒有批次 ID、公斤數、租戶、訂單、建立者、貨運 ID、訂艙號、貨櫃號、船舶 ID（RSK-019）。v0.1 的 `voyage_summary`、`weather_summary` 改為 `voyage`（天氣延後）。
 The projection is built from an allow-list; internal identifiers never appear.
+
+### 8.1 首頁與範例批次 / Home and Samples（ADR-034）
+
+- 沒有 token → 首頁：用途說明與 3 個範例批次（`#sample-ethiopia`、`#sample-colombia`、`#sample-taiwan`）。範例是**固定檔**（部署時發布），不是任何真實批次；欄位與公開投影完全相同（單元測試檢查），並標示示範資料。
+- 其他 fragment（格式錯誤、不存在的範例名稱、查不到的 token）→ 顯示同一個「找不到」，防列舉行為不變（TRC-N-004）。**不提供批次清單**。
+- 語言：每頁有「中文｜EN」；選擇存在瀏覽器（只存語言代碼），第一次依瀏覽器語言。
+- 字體自帶在網站內（Noto Serif TC、Barlow Condensed 子集，SIL OFL 1.1），CSP 加 `font-src 'self'`，沒有第三方請求。商品名稱若有子集外的字，會退回系統字體，需要重做子集。
+
+Without a token the page shows a home view with three fixed sample batches; every other fragment keeps the same not-found message.
 
 ## 9. 使用服務 / Services Used
 

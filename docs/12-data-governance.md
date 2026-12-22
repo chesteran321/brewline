@@ -22,6 +22,7 @@
 | DS-10 | World Port Index（NGA Pub. 150，`UpdatedPub150.csv`） | NGA 官網（2026-11-21 網站維護中，由官方維護頁的下載連結取得；版本、Last-Modified、sha256 記在 status §2 與 `ports.json`） | 美國政府作品、**公有領域** | 公開頁 `attributions`：`World Port Index (Pub. 150)`、`NGA`、`public domain`（`sea` 時） | 是 Yes（P2b，2026-11-21） |
 | DS-11 | UN/EDIFACT：UNTDID **D.24A**、UN/ECE Rec 24 **Revision 6.1**、Rec 19 第二版 | UNECE 官方下載頁（版本、網址、sha256 見 [MIG](edi/iftsta-mig.md) §6） | D.24A 有著作權：可在組織內使用、可轉發**原始檔**，**不得修改後散布** → 目錄與代碼表檔不進 repo，只引用實際使用的代碼 | MIG 註明版本與出處 | 是 Yes（P2d，2026-12-07） |
 | DS-12 | GeoNames（經 Open-Meteo Geocoding API 查得）：每個生豆批次一個代表點（`services/procurement/seed/origins.json`） | REST，免 key（2026-12-13 查詢；結果固定在種子檔，執行時不再查） | CC BY 4.0；同名地點要人工確認（「Guji」「Huila」查到的是別處的村落 → 改用 Shakiso、Pitalito） | 「Location data based on GeoNames (CC BY 4.0) via Open-Meteo Geocoding API」 | 是 Yes（P2e） |
+| DS-13 | Natural Earth 1:110m land（經 npm `world-atlas` 2.x 取得） | 開發時轉成固定檔 `services/traceability/site/land.json`（單一 SVG path，座標單位 0.1 度），執行時不再下載 | **公有領域** | 公開溯源頁航跡圖下方：`Natural Earth 1:110m (public domain)` | 是 Yes（2026-12-22） |
 
 **使用規則 Usage rules**
 
