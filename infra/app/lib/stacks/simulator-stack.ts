@@ -262,7 +262,7 @@ export class SimulatorStack extends Stack {
         deadLetterConfig: { arn: dlq.queueArn },
       },
     });
-    schedule.addDependency(group);
+    schedule.addResourceDependency(group);
     // P2b-2（E4）：位置檔排程，24 小時每 30 分（:20／:50，避開 :05 的下單輪）；同一個函數、同一個開關、同一個 DLQ。
     // Positions schedule: every 30 minutes around the clock, same function, switch and DLQ.
     const voyages = new scheduler.CfnSchedule(this, 'VoyagesSchedule', {
@@ -281,7 +281,7 @@ export class SimulatorStack extends Stack {
         deadLetterConfig: { arn: dlq.queueArn },
       },
     });
-    voyages.addDependency(group);
+    voyages.addResourceDependency(group);
 
     // --- 6) 告警（D9）/ Alarms ---
     new cloudwatch.Alarm(this, 'RunErrorsAlarm', {

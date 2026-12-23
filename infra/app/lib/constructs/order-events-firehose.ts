@@ -189,7 +189,7 @@ export class OrderEventsFirehose extends Construct {
         },
       ],
     });
-    rule.addDependency(this.stream);
+    rule.addResourceDependency(this.stream);
 
     // 規則投遞失敗 → lake-dlq（既有告警）/ Failed deliveries go to the lake DLQ (existing alarm).
     deadLetterQueue.addToResourcePolicy(
