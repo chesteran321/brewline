@@ -64,9 +64,12 @@ check "No ListBucket (unknown keys stay 403 → 404)" "$(jq '[.Statement[] | sel
 
 # --- HTTP（從網際網路）/ HTTP from the internet ---
 base="https://${want_domain}"
-code() { curl -s -o /dev/null -w '%{http_code}' --max-time 15 "$@"; }
-for i in $(seq 1 12); do [[ "$(code "$base/")" == "200" ]] && break; sleep 10; done   # DNS／邊緣節點剛建立 / fresh DNS and edges
-headers=$(curl -s -D - -o /dev/null --max-time 15 "$base/")
+# 沒有回應（000）重試一次；403／404 等狀態碼不重試 / Retry once on no response (000), never on a status code.
+source "$(dirname "${BASH_SOURCE[0]}")/lib/http.sh"
+code() { http_code "$@"; }
+# 這個迴圈本身就是重試，用原始 curl / This loop is itself a retry, so it uses plain curl.
+for i in $(seq 1 12); do [[ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 "$base/" || true)" == "200" ]] && break; sleep 10; done   # DNS／邊緣節點剛建立 / fresh DNS and edges
+headers=$(http_fetch -D - -o /dev/null "$base/")
 hdr() { grep -i "^$1:" <<<"$headers" | head -1 | cut -d' ' -f2- | tr -d '\r'; }
 check "GET / (index.html)" "$(code "$base/")" "200"
 check "Content-Type" "$(hdr content-type)" "text/html; charset=utf-8"
@@ -88,18 +91,20 @@ bodies=""
 for i in 1 2 3; do
   t=$(random_token)
   check "Random token #$i → 404" "$(code "$base/v1/$t.json")" "404"
-  bodies+="$(curl -s --max-time 15 "$base/v1/$t.json" | sha256sum | cut -c1-16) "
+  bodies+="$(http_body_hash "$base/v1/$t.json") "
 done
 check "Unknown tokens return identical bodies" "$(tr ' ' '\n' <<<"$bodies" | grep . | sort -u | wc -l | tr -d ' ')" "1"
 check "Unknown path → 404" "$(code "$base/admin")" "404"
 # CloudFront 對不允許的方法回 403，再經自訂錯誤回應統一成 404 → 與不存在的 token 無法分辨（正是要的）
 # CloudFront answers disallowed methods with 403, which the custom error response turns into the same 404.
 check "POST rejected (403 → uniform 404)" "$(code -X POST "$base/")" "404"
-check "POST body is the uniform 404 page" "$(curl -s -X POST --max-time 15 "$base/" | sha256sum | cut -c1-16)" "$(tr ' ' '\n' <<<"$bodies" | grep . | head -1)"
+check "POST body is the uniform 404 page" "$(http_body_hash -X POST "$base/")" "$(tr ' ' '\n' <<<"$bodies" | grep . | head -1)"
 check "HTTP → HTTPS redirect" "$(code "http://${want_domain}/")" "301"
 check "Direct S3 access denied" "$(code "https://${bucket}.s3.${region}.amazonaws.com/index.html")" "403"
-tls11=$(curl -s -o /dev/null --max-time 15 --tlsv1.1 --tls-max 1.1 "$base/" && echo accepted || echo rejected)
-check "TLS 1.1 handshake" "$tls11" "rejected"
+# 對照組：同樣放寬用戶端、改用 TLS 1.2 要成功 → 證明 rejected 是因為版本，不是參數或網路。
+# Control: the same relaxed client succeeds with TLS 1.2, so "rejected" is about the version.
+check "TLS 1.2 handshake (control)" "$(code --tlsv1.2 --tls-max 1.2 --ciphers 'DEFAULT:@SECLEVEL=0' "$base/")" "200"
+check "TLS 1.1 handshake (server alert)" "$(tls11_result "$base/")" "rejected"
 
 # --- 投影函數角色：政策模擬（P2c，F8；只算身分政策）/ Projector role: policy simulation ---
 # Query 只能查 LOT#、必須 Select = SPECIFIC_ATTRIBUTES、只能取邊的欄位（清單＝services/shipment/src/edge-attributes.ts）。
@@ -140,7 +145,7 @@ if [[ -n "$key" && ( "$key" == *$'\n'* || "$key" != v1/*.json ) ]]; then
   # 鍵名不是單一個 v1/*.json → 腳本錯誤，要失敗而不是略過 / A malformed key is a script error: fail, do not skip.
   check "Latest projection key is a single v1/*.json" "malformed" "ok"
 elif [[ -n "$key" ]]; then
-  body=$(curl -s --max-time 15 "$base/$key")
+  body=$(http_fetch "$base/$key")
   check "Projection via CloudFront" "$(code "$base/$key")" "200"
   schema=$(jq -r '.schema // "missing"' <<<"$body")
   echo "ℹ️  Latest projection schema = $schema"
@@ -178,4 +183,5 @@ fi
 
 check "Stack termination protection" "$(aws cloudformation describe-stacks --stack-name "$stack" --region "$region" \
   --query 'Stacks[0].EnableTerminationProtection' --output text | tr '[:upper:]' '[:lower:]')" "$want_termination_protection"
+http_retry_report
 exit $fail

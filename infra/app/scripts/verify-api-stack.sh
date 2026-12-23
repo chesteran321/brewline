@@ -33,10 +33,13 @@ check() { # check <label> <actual> <expected>
   fi
 }
 
+# 沒有回應（000）重試一次；401／404 等狀態碼不重試 / Retry once on no response (000), never on a status code.
+HTTP_MAX_TIME=10
+source "$(dirname "${BASH_SOURCE[0]}")/lib/http.sh"
 http_status() { # http_status <method> <path> [authorization header value]
-  local args=(-s -o /dev/null -w '%{http_code}' --max-time 10 -X "$1")
+  local args=(-X "$1")
   [[ -n "${3:-}" ]] && args+=(-H "Authorization: $3")
-  curl "${args[@]}" "${api_url%/}$2"
+  http_code "${args[@]}" "${api_url%/}$2"
 }
 
 b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
@@ -266,4 +269,5 @@ else
   check "Read-only role reads item contents" "$(grep -qi 'AccessDenied\|kms' <<<"$err" && echo denied || echo "error: ${err:0:80}")" "denied"
 fi
 
+http_retry_report
 exit "$fail"
