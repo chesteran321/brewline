@@ -136,7 +136,7 @@ flowchart LR
 | 編號 ID | 控制 Control |
 |---|---|
 | SEC-060 | 相依套件鎖定版本（lockfile）；Dependabot 每週一提出，一次合併並部署一個，部署後健康檢查 |
-| SEC-061 | CI 執行 cdk-nag v3 與自訂 Aspect，違規阻擋合併；例外以 `acknowledge` 附理由。**checkov 未導入**（已知缺口） |
+| SEC-061 | CI 執行 cdk-nag v3 與自訂 Aspect，違規阻擋合併；例外以 `acknowledge` 附理由。**checkov 評估後不導入**（status §10.32） |
 | SEC-062 | main 分支保護（ruleset `protect-main`）：需 PR、required check `checks`、禁止強制推送與刪除；Prod 部署需 `production` environment 核准 |
 
 ## 5. 事件回應 / Incident Response
@@ -168,7 +168,7 @@ flowchart LR
 
 | 測試 Test | 頻率 Frequency | 方法 Method |
 |---|---|---|
-| IaC 靜態掃描 IaC scanning | 每個 PR | cdk-nag v3＋自訂 Aspect（checkov 未導入） |
+| IaC 靜態掃描 IaC scanning | 每個 PR | cdk-nag v3＋自訂 Aspect（checkov 評估後不導入） |
 | 相依套件掃描 Dependency scan | 每週 | Dependabot |
 | 租戶隔離測試 Tenant isolation | 每次部署＋手動 | 部署：`verify-tenant-access.sh` 政策模擬、Dev smoke test（B 讀 A → 404）；手動：`run-order-tests.sh` 以租戶真實憑證 IAM／KMS 探測 |
 | 偵測通知演練 Detection drill | 每季 | GuardDuty 範例發現（High 收信、Low 不收）、CSPM 自訂 finding；測完封存 |

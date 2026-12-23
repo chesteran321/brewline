@@ -57,9 +57,14 @@ jobs:
         working-directory: services
         run: npm run typecheck
 
-      - name: Unit tests (services)
+      - name: Unit tests + coverage threshold (services)
         working-directory: services
-        run: npm test
+        run: |
+          set +e # 低於門檻也要寫入 Job Summary / Write the summary even when below the threshold
+          npm test -- --coverage --coverageReporters=text-summary 2>&1 | tee coverage.txt
+          rc=${PIPESTATUS[0]}
+          { echo "### Coverage — services"; echo '```'; grep -E '^(Statements|Branches|Functions|Lines|Jest:)' coverage.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit $rc
 
       - name: Install
         run: npm ci
@@ -67,8 +72,13 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
-      - name: Unit tests
-        run: npm test
+      - name: Unit tests + coverage threshold
+        run: |
+          set +e # 低於門檻也要寫入 Job Summary / Write the summary even when below the threshold
+          npm test -- --coverage --coverageReporters=text-summary 2>&1 | tee coverage.txt
+          rc=${PIPESTATUS[0]}
+          { echo "### Coverage — infra/app"; echo '```'; grep -E '^(Statements|Branches|Functions|Lines|Jest:)' coverage.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit $rc
 
       # synth 不需要 AWS 憑證；cdk-nag 違規會在這一步讓 job 失敗。
       # synth needs no AWS credentials; cdk-nag violations fail the job here.
