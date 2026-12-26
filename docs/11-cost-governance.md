@@ -24,7 +24,7 @@
 | 應用 Application | Lambda、API Gateway、DynamoDB、Step Functions、EventBridge、SES | 20–40 |
 | 資料 Data | S3、Athena、Firehose、Glue Catalog | 15–30 |
 | 收集 Ingestion | 外部公開資料排程、模擬器（aisstream 不採用） | 0–5 |
-| 偵測與合規 Detection & compliance | GuardDuty、Security Hub CSPM、Config | **實測約 64**（GuardDuty 9、CSPM Prod 25、Config Prod 12＋Dev 18；ADR-008，2026-12-03） |
+| 偵測與合規 Detection & compliance | GuardDuty、Security Hub CSPM、Config | **實測約 64**（GuardDuty 9、CSPM Prod 25、Config Prod 12＋Dev 18；ADR-008，2026-12-03）；2026-12-23 依 12 月步調重估約 85（Config Dev 34、Prod 20；status §10.32） |
 | 稽核與加密 Audit & encryption | CloudTrail 儲存（SSE-S3）、KMS（2 把 CMK，每把約 USD 12／年；前兩次輪替各 +USD 1／月，上限 USD 3／月） | 20–40 |
 | 備份 Backup | DynamoDB PITR | 1–5 |
 | 可觀測性 Observability | CloudWatch Logs、X-Ray、告警（組織 28 個，免費 10 個以外每個 USD 0.10／月 ≈ 22）、儀表板 2 個（免費 3 個以內） | 25–35 |
