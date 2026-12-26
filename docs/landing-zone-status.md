@@ -1155,6 +1155,7 @@ P2c 是 P2b 海運資料的**只讀消費者**：投影函數多讀貨運資料�
 - **M1／M2**（Dev Admin，L-2026-001、烘焙日 12-04 的模擬批次）：重投影前 `schema 1`；Admin `put-events` `RoastBatchRoasted` 兩次（`FailedEntryCount 0`）→ `schema 2`、`sea`、DJJIB → TWKEL、`Demo Curlew`、`departed_on`／`arrived_on` `2026-12-02`（Dev ×24）、航跡 30 點、`attributions` 2 筆；兩次結果**除了 `generated_at` 完全相同**（冪等）；識別碼 `grep` 0。對照：L-2026-001 的 8 筆 ARRIVED 中，切點（`2026-12-03T16:00:00Z`）前最晚的是 `2026-12-02T13:00:00Z` Demo Curlew（＝投影）；**`2026-12-03T19:00:00Z` Demo Tern（台北 12-04 03:00，烘焙當天凌晨）被排除**＝天然的反向案例。這是新 Query 權限第一次被真正呼叫。
 - **M3**（瀏覽器）：海運區塊、模擬資料提示、港口、日期、SVG（兩端 DJJIB／TWKEL）、資料來源正常。
 - **Prod**（2026-12-05 09:05 起，Prod Admin 只讀）：投影 DLQ 0／0；`Projection published` 的 `voyage`：`none` 11、`domestic` 1（L-2026-008）；沒有舊版、沒有 `sea`（Prod 第一個 `ARRI` 預計 12-25）→ `sea`／`domestic`／`none` 三種形狀都已在真實環境出現。第一個 Prod `sea` 頁面待 12-26 以後確認（§13）。
+- **P3：Prod 第一個 `sea` 頁面**（2026-12-26 10:5x，Prod Admin 只讀）：當天 09:05 烘焙後的 `Projection published`：`sea` 1、`domestic` 1、`none` 10；`sea` 那一筆的 `ROAST#…/META`：L-2026-007、`roast_date 2026-12-26`、`synthetic true`（`get-item` 只取 lot、烘焙日、synthetic 與 token 長度，token 不印出）；投影（直接讀 S3、`--quiet`）：`schema 2`、頂層 `demo true`、`voyage.kind sea`、`voyage.demo true`、IDBLW → TWKEL、`departed_on 2026-12-19`、`arrived_on 2026-12-25`（早於烘焙日＝F1）、航跡 41 點、`attributions` 2 筆；反向：`BLDEMO`／`DMQU`／`SIMV-`／`sh_`／`t_`／`created_by`／`equipment` 0；投影 DLQ 0。12-25 抵達後第一個合格的烘焙時段就是 12-26 09:05，所以只有 1 筆 `sea`。
 
 教訓（P2c）：
 - **部署時的 smoke test 由舊版投影函數處理**：smoke test 在 api stack（部署順序在 trace 之前），它的烘焙事件在投影函數更新前就被處理完 → 部署驗證看到的最新投影仍是舊版，新的讀取權限在部署時**沒有被呼叫**。政策模擬只能證明「帶這些條件鍵就允許」；SDK 實際送出的 `Select`／`Attributes` 要靠手動重送事件（M2）驗證。判斷日誌屬於哪個版本：用時間戳對照 CloudFormation `UPDATE_COMPLETE`，或用新版才有的日誌欄位（`voyage`）。
@@ -1615,7 +1616,7 @@ P3 決定 4 的實作；PR3 決定 1–3 皆 A（Project `docs/session-notes/202
 | 2027-01-02 後 | Dev lake 的 `raw/positions/source=ais/`、`raw/ais-static/` 已由生命週期刪除（§10.22）；之後評估移除 `positions` 表 projection 的 `ais` 值與偵測器 schema 的 `ais` |
 | 2027-01-05 | 月度檢視：Dev Config 費用（ADR-008 E2）、告警超出組織免費額度的費用 |
 | ✅ 2026-12-05 | P2c 公開頁海運旅程（§10.23，PR #103）：Dev M0–M3、Prod 首日（`none` 11、`domestic` 1、DLQ 0）通過 |
-| 2026-12-26 後 | P2c Prod P3：第一個 `kind sea` 公開頁（L-2026-007，`arrived_on 2026-12-25`；Prod Admin 只讀，§10.23） |
+| ✅ 2026-12-26 | P2c Prod P3：第一個 `kind sea` 公開頁（L-2026-007，`roast_date 2026-12-26`、`arrived_on 2026-12-25`、IDBLW → TWKEL、`schema 2`、`voyage.demo true`、禁止字串 0、DLQ 0；§10.23） |
 | jest 支援 glob 14 後 | Dependabot 警示 #9、#10（`glob`，dev-only）已 dismiss：jest 需要 `glob ^13`，修補只在 14.x → 屆時重新評估。**2026-12-06 新增 #16（infra）、#18（services）**：`glob` ≤ 14.0.5 都受影響、公告沒有修補版本 → Dependabot 的安全更新 job 每次 push 都失敗（不影響 CI／部署）；12-07 dismiss（Risk is tolerable：dev-only、jest 測試覆蓋率工具鏈） |
 | aws-cdk-lib 改打包 minimatch ≥ 11.0.10 後 | Dependabot 警示 #17（`minimatch`，Low，infra）：是 `aws-cdk-lib` **內部打包**的那一份（lockfile `inBundle: true`，11.0.9），npm `overrides` 改不到 → #106 被 Dependabot 以「不能再更新」關閉；只在 `cdk synth`（CI、本機）使用、不打包進 Lambda、比對樣式都是自己寫的 → 12-07 dismiss（Risk is tolerable）。之後 aws-cdk-lib 的 Dependabot PR 合併時確認內部版本。另：infra 頂層的 minimatch（dev）仍是 11.0.9（services 是 11.0.10，#107），不影響執行環境 |
 | ✅ 2026-12-08 | P2d PR A1 解析器（§10.24，PR #109）：Dev M2′／M4′／404／重複檔、M0；Prod P1 |
