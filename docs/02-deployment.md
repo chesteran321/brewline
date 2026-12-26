@@ -2,7 +2,7 @@
 
 > 相關文件 Related：[01 架構](01-architecture.md)｜[10 資安](10-security.md)｜[13 維運](13-operations.md)
 >
-> **v0.2（2026-12-21）**：依 [landing-zone-status](landing-zone-status.md) §12 套用實際建置（P3 決定 7）。實際值以 status 為準。
+> **v0.2（2026-12-21；2026-12-23 更新 §2.1）**：依 [landing-zone-status](landing-zone-status.md) §12 套用實際建置（P3 決定 7）。實際值以 status 為準。
 
 本專案有兩條部署流程：**一次性的 Landing Zone 建置**，以及**日常的應用程式 CI/CD**。兩者權限、頻率、風險完全不同，因此分開設計。
 There are two deployment flows: a **one-time Landing Zone bootstrap** and the **routine application CI/CD**. They differ in permissions, frequency, and risk, so they are designed separately.
@@ -66,15 +66,15 @@ flowchart LR
 
 | 階段 Stage | 必須通過 Must pass | 失敗處理 On failure |
 |---|---|---|
-| PR checks | services、infra/app、landing-zone 的 typecheck 與 Jest；`cdk synth` dev／prod（cdk-nag v3 無 Error、自訂 Aspect）；required status check `checks` | 阻擋合併 / Block merge |
+| PR checks | services、infra/app、landing-zone 的 typecheck 與 Jest；覆蓋率門檻（services 行 90%／分支 80%、infra/app 行 95%／分支 80%）；`cdk synth` dev／prod（cdk-nag v3 無 Error、自訂 Aspect）；required status check `checks` | 阻擋合併 / Block merge |
 | cdk diff | Dev，結果寫入 Job Summary；人工看 IAM、刪除與取代 | 人工審查 / Manual review |
 | Deploy Dev | CloudFormation 成功＋smoke test（Dev 每次部署執行，失敗即 rollback） | 自動回滾堆疊 / Stack rollback |
-| Verify Dev | 每個 stack 的 `verify-*.sh`（不變條件：設定、政策模擬、正向＋反向）全部 ✅ | Prod 自動跳過 / Prod skipped |
+| Verify Dev | 每個 stack 的 `verify-*.sh`（不變條件：設定、政策模擬、正向＋反向）全部 ✅；HTTP 沒有回應時重試一次，收到狀態碼不重試 | Prod 自動跳過 / Prod skipped |
 | Manual approval | GitHub Environment `production`（不允許管理員繞過、只限 main） | — |
 | Deploy／Verify Prod | 同 Dev（Prod 沒有 smoke test） | 修正後以新 commit 重新部署 |
 
-- **與 v0.1 不同**：單元測試覆蓋率門檻、checkov、Lambda canary（CodeDeploy）都**未導入**（已知缺口，canary 延後；status §12 09 §2.2）。部署後以驗證腳本取代 canary 的告警判斷；依賴更新由 Dependabot 每週一提出、一次只合併並部署一個。
-  Not adopted: coverage threshold, checkov, canary. Post-deploy verification scripts gate Prod; Dependabot PRs are merged and deployed one at a time.
+- **與 v0.1 不同**：checkov 評估後**不導入**（2026-12-23，status §10.32：與 cdk-nag＋自訂 Aspect 重疊，主要是維護例外清單）；Lambda canary（CodeDeploy）**延後**到 DR 演練之後再評估。覆蓋率門檻 2026-12-23 導入（防止退步，不是品質分數）。部署後以驗證腳本取代 canary 的告警判斷；依賴更新由 Dependabot 每週一提出、一次只合併並部署一個。
+  Checkov was evaluated and not adopted; canary is deferred; a coverage threshold was added on 2026-12-23. Post-deploy verification scripts gate Prod; Dependabot PRs are merged and deployed one at a time.
 - 每個環境一把部署鎖（`deploy-dev`、`deploy-prod`）；Job 逾時 40 分鐘（等待 GSI 回填）。
   One deploy lock per environment; 40-minute job timeout.
 

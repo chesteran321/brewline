@@ -1422,10 +1422,10 @@ P3 決定 4 的實作；PR3 決定 1–3 皆 A（Project `docs/session-notes/202
 
 - **每次部署都會更新的 stack**（設計行為）：`pipeline-check`、`simulator`（帳號 custom resource 的 `Commit` 屬性，`simulator-stack.ts`）、Dev `api`（smoke test custom resource）。同一個 commit 重跑時 Dev 會顯示 `no changes`。
 - **Dev 38 vs 40 個日誌群組**：Dev 多 smoke test 與 `ordering-order-tests` 兩個 Dev 專用函數（`api.smokeTest`、`api.orderTests`）。
-- **#153 第一次 Deploy Dev 失敗**：`verify-api-stack.sh` 2 項（`GET /admin/trace`、採購儀表板，不帶 token）回 `000`＝10 秒內沒有回應（`--max-time 10`）；其他 276 項正常、偽造 JWT 仍回 401 → Re-run failed jobs 後兩項都回 401 → 判定 runner 到 API 的暫時性網路問題。若再出現，考慮對 `000` 重試一次（目前不改）。
+- **#153 第一次 Deploy Dev 失敗**：`verify-api-stack.sh` 2 項（`GET /admin/trace`、採購儀表板，不帶 token）回 `000`＝10 秒內沒有回應（`--max-time 10`）；其他 276 項正常、偽造 JWT 仍回 401 → Re-run failed jobs 後兩項都回 401 → 判定 runner 到 API 的暫時性網路問題。✅ 2026-12-23 改為沒有回應時重試一次（PR #158，§10.32）。
 - **Dependabot alert #21**（`glob` 13.0.7，`infra/landing-zone`，Moderate、開發用、間接依賴）：`ignore` 缺少 `braceExpandMax` 上限（受影響 `>=13.0.5 <14.0.6`）。jest 元件要求 `glob ^13`，13.x 沒有修補版 → Dependabot 無法自動升級。只在單元測試使用、`ignore` 來自自己的設定、Lambda 打包不含 jest → **決定 A：維持開啟，等 jest 改用 glob 14**，每週檢視（docs/13 §6）。`infra/app`、`services` 的 lockfile 也是 13.0.7，但 GitHub 只對 landing-zone 開 alert（原因未查明）。替代方案：npm `overrides` 強制 glob 14（jest 未宣告支援的主要版本）；以風險可接受關閉（與另外兩個目錄不一致）。
 - **Dev `DataStale` 信調查**（12-21 11:08 台北，`fx_usd_twd_daily` 最後一筆 12-18、門檻 10 天）：每日排程是 11:45 → 11:08 是手動呼叫。Logs Insights：03:08:43Z 實際時鐘 3 個來源 `stale` false → 03:08:55Z（覆寫 `now`）3 個 true → 寄信；03:45Z 每日排程 3 個 false → 判斷邏輯正確（呼叫者與參數不在日誌中）。
-- **CDK 棄用警告**（synth 日誌）：`CfnResource#addDependency`、`aws_events.CfnEventBusPolicy#principal` 將在下一個主要版本移除 → 升級 `aws-cdk-lib` 主要版本前處理（§13）。
+- **CDK 棄用警告**（synth 日誌）：`CfnResource#addDependency`、`aws_events.CfnEventBusPolicy#principal` 將在下一個主要版本移除 → 升級 `aws-cdk-lib` 主要版本前處理（§13）。**更正（2026-12-23）**：`principal` 不是我們的程式，是 cdk-nag 3.1.0 的 `EventBusOpenAccess` 規則在讀取（呼叫堆疊確認）→ 等 cdk-nag 更新；我們只有 `addDependency` 3 處。
 
 ### 10.31 UI-0：公開溯源頁改版 / UI-0: Public Trace Page Redesign（2026-12-22，ADR-034，PR #156）
 
@@ -1444,6 +1444,30 @@ P3 決定 4 的實作；PR3 決定 1–3 皆 A（Project `docs/session-notes/202
 - **反向**（瀏覽器實測）：格式正確但不存在的 token（Dev、Prod）、格式錯誤的 `#abc`（Prod）→ 同一個「找不到這個溯源碼」；CI 另驗證 3 個亂數 token 都是同一個 404。
 - **已知**：網站沒有 `favicon.ico`（改版前就沒有）→ 瀏覽器自動請求時得到 404，分頁沒有圖示；不影響功能（§13）。
 - **已知**：`index.html`、`app.js`、`app.css` 各自快取 5 分鐘，部署後約 5–10 分鐘可能新舊混用。
+
+### 10.32 工程面補強：驗證腳本重試、覆蓋率門檻 / Engineering Hardening: Verification Retries, Coverage Threshold（2026-12-23，PR #158 與本 PR）
+
+順序（2026-12-23 決定）：(a) 驗證腳本 → (c) 覆蓋率門檻 → (b) 棄用 API → (d) canary 延到 DR 演練之後。都不改 AWS 資源，費用 0。
+
+**(a) 驗證腳本（PR #158，`2530815`，Deploy run `51215328686`）**
+
+- `infra/app/scripts/lib/http.sh`（API、trace 腳本共用）：只有沒有收到完整回應才重試一次；**收到任何狀態碼都不重試**（否則會蓋掉間歇性 5xx）。重試列在 Job Summary，只記路徑、遮蔽溯源 token。
+- 同時修正 `verify-trace-stack.sh`：抓標頭逾時會讓整支腳本中止（`set -e`，exit 28）；逾時會被當成「TLS 1.1 被拒」。
+- **教訓：TLS 1.1 反向測試原本沒有能力失敗**。Ubuntu 24.04 的 OpenSSL 3 用戶端自己先拒絕 TLS 1.1（`no protocols available`），請求沒有送到伺服器，連接受 TLS 1.1 的伺服器也顯示 `rejected`。改為 `SECLEVEL=0` 真的提出 TLS 1.1、只有伺服器 alert 才算被拒，並加 TLS 1.2 對照組。CloudFront 設定一直是 `TLSv1.2_2021`，是測試無效，不是漏洞。
+- 已驗證：Dev 檢查 1025 → **1026**、Prod 994 → **995**、❌ 0（只算檢查項目；§10.31 的數字多含 13 行 CDK stack 訊息），逐項比對只差 TLS 兩行；TLS 1.2 200、TLS 1.1 伺服器 alert → `rejected`（CloudShell 另外實測相同）。這次部署重試 0 次 → 重試在正式管線上尚未實際觸發，證據是本機重現（同樣逾時：舊版 1 ❌、新版 0 ❌）與單元測試 9 項。
+
+**(c) 覆蓋率門檻（本 PR，只在 PR checks 執行）**
+
+| 範圍 | 門檻（行／分支） | 2026-12-23 實際 | 不計入 |
+|---|---|---|---|
+| `services` | 90%／80% | 94.7%／83.6% | `smoke-test.ts`、`order-tests/`（本身就是測試，在 Dev 對真實環境執行） |
+| `infra/app` | 95%／80% | 99.0%／85.9% | `bin/app.ts`（由 `cdk synth` dev／prod 執行） |
+
+- 目的是防止退步，不是品質分數。沒有任何測試載入的檔案也算 0%。
+- **教訓**：Jest 的 `collectCoverageFrom` 只看得到 `roots` 內的檔案；`infra/app` 原本 `roots` 只有 `test` → 沒有測試的新 stack 不會被計入，門檻仍然通過。加上 `lib` 才有效。
+- **checkov 不導入**：3.4.15 對現有範本 Dev 202、Prod 189 項不通過，主要是與既有設計不同的項目（Lambda 不在 VPC、日誌與環境變數不用 CMK）；10 個 SQS 是誤判（已開 SSE-SQS）。cdk-nag 與自訂 Aspect 已把關。
+
+**(d) canary 延後的理由**：Prod 主要是每小時一輪的模擬訂單，觀察期間可能沒有流量；`api` 28 個函數、24 個整合要改接別名，而 DR 演練正要重建這個 stack；告警每環境 14 個已達上限。
 
 ## 11. 新增與修訂的決策 / New & Revised ADRs
 
@@ -1649,7 +1673,10 @@ P3 決定 4 的實作；PR3 決定 1–3 皆 A（Project `docs/session-notes/202
 | ✅ 2026-12-22 | UI-0 公開溯源頁改版（§10.31，PR #156）部署 Dev、Prod 並驗證 |
 | DR 演練後 | UI-1 平台介面設計與 API 缺口 A1–A5（Project `docs/session-notes/2026-12-22-ui-design-plan.md`）→ UI-2 客戶前端 → UI-3 內部人員前端；溯源頁的登入狀態與返回鍵等 UI-2 上線再加 |
 | 下次修改溯源頁時 | 加上網站圖示（favicon，§10.31） |
-| 升級 `aws-cdk-lib` 主要版本前 | 處理棄用 API：`CfnResource#addDependency`、`CfnEventBusPolicy#principal`（§10.30） |
+| ✅ 2026-12-23 | 工程面補強 (a)：驗證腳本 HTTP 逾時重試、TLS 1.1 測試修正（§10.32，PR #158）部署 Dev、Prod 並驗證 |
+| 2027-01-03 前 | 工程面補強 (b)：`CfnResource#addDependency` 3 處改為 `addResourceDependency`（範本不變，§10.32） |
+| 升級 `aws-cdk-lib` 主要版本前 | 確認 cdk-nag 已不再讀取 `CfnEventBusPolicy#principal`（§10.30） |
+| DR 演練後 | 工程面補強 (d)：評估 Lambda canary／別名（§10.32） |
 | 每週 | Dependabot alert #21：jest 改用 glob 14 後由 Dependabot PR 修正；`infra/app`、`services` 同樣是 glob 13.0.7（§10.30） |
 | 2026-12-23 後 | Cost Explorer 可依 `module`／`env` 標籤分組（12-21 啟用，§5）；12-21 之前的費用顯示為 `No tag key`，屬正常 |
 | 下次 Security 帳號 CloudShell 操作時 | `cdk diff brewline-security-access-analyzer` 確認 #138 部署後 `Description`／`BootstrapVersion` 殘留已消失（§10.27、§10.28）；OIDC 兩個 stack 的 `BootstrapVersion` 殘留在下一次資源變更時補上 |
