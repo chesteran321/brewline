@@ -1445,7 +1445,7 @@ P3 決定 4 的實作；PR3 決定 1–3 皆 A（Project `docs/session-notes/202
 - **已知**：網站沒有 `favicon.ico`（改版前就沒有）→ 瀏覽器自動請求時得到 404，分頁沒有圖示；不影響功能（§13）。
 - **已知**：`index.html`、`app.js`、`app.css` 各自快取 5 分鐘，部署後約 5–10 分鐘可能新舊混用。
 
-### 10.32 工程面補強：驗證腳本重試、覆蓋率門檻 / Engineering Hardening: Verification Retries, Coverage Threshold（2026-12-23，PR #158 與本 PR）
+### 10.32 工程面補強：驗證腳本重試、覆蓋率門檻 / Engineering Hardening: Verification Retries, Coverage Threshold（2026-12-23～26，PR #158、#159、(b) 的 PR）
 
 順序（2026-12-23 決定）：(a) 驗證腳本 → (c) 覆蓋率門檻 → (b) 棄用 API → (d) canary 延到 DR 演練之後。都不改 AWS 資源，費用 0。
 
@@ -1456,7 +1456,7 @@ P3 決定 4 的實作；PR3 決定 1–3 皆 A（Project `docs/session-notes/202
 - **教訓：TLS 1.1 反向測試原本沒有能力失敗**。Ubuntu 24.04 的 OpenSSL 3 用戶端自己先拒絕 TLS 1.1（`no protocols available`），請求沒有送到伺服器，連接受 TLS 1.1 的伺服器也顯示 `rejected`。改為 `SECLEVEL=0` 真的提出 TLS 1.1、只有伺服器 alert 才算被拒，並加 TLS 1.2 對照組。CloudFront 設定一直是 `TLSv1.2_2021`，是測試無效，不是漏洞。
 - 已驗證：Dev 檢查 1025 → **1026**、Prod 994 → **995**、❌ 0（只算檢查項目；§10.31 的數字多含 13 行 CDK stack 訊息），逐項比對只差 TLS 兩行；TLS 1.2 200、TLS 1.1 伺服器 alert → `rejected`（CloudShell 另外實測相同）。這次部署重試 0 次 → 重試在正式管線上尚未實際觸發，證據是本機重現（同樣逾時：舊版 1 ❌、新版 0 ❌）與單元測試 9 項。
 
-**(c) 覆蓋率門檻（本 PR，只在 PR checks 執行）**
+**(c) 覆蓋率門檻（PR #159，`0761f88`，Deploy run `51903096691`；只在 PR checks 執行）**
 
 | 範圍 | 門檻（行／分支） | 2026-12-23 實際 | 不計入 |
 |---|---|---|---|
@@ -1465,7 +1465,26 @@ P3 決定 4 的實作；PR3 決定 1–3 皆 A（Project `docs/session-notes/202
 
 - 目的是防止退步，不是品質分數。沒有任何測試載入的檔案也算 0%。
 - **教訓**：Jest 的 `collectCoverageFrom` 只看得到 `roots` 內的檔案；`infra/app` 原本 `roots` 只有 `test` → 沒有測試的新 stack 不會被計入，門檻仍然通過。加上 `lib` 才有效。
+- 已驗證：反向（各加 400 行沒有測試的檔案）→ services 86.6%、infra 75.6%，step 失敗；runner 上的數字與本機相同；部署後 Dev 1026、Prod 995、❌ 0，檢查項目與 #158 完全相同。
 - **checkov 不導入**：3.4.15 對現有範本 Dev 202、Prod 189 項不通過，主要是與既有設計不同的項目（Lambda 不在 VPC、日誌與環境變數不用 CMK）；10 個 SQS 是誤判（已開 SSE-SQS）。cdk-nag 與自訂 Aspect 已把關。
+
+**(b) 棄用 API**：`order-events-firehose.ts` 1 處、`simulator-stack.ts` 2 處的 `addDependency` → `addResourceDependency`；dev、prod 各 13 個範本差異 0（`DependsOn` 不變）；synth 的棄用警告 2 → 1，剩下的 `CfnEventBusPolicy#principal` 來自 cdk-nag。`node.addDependency`（construct 層級）沒有被棄用，不改。
+
+**費用檢查（2026-12-23，管理帳號 BillingViewer，Cost Explorer 每日、排除 Credit；當時尚未結算）**
+
+- 12-01～12-22 全組織 **USD 9.60**（月預算 25）。帳號上限由總額扣除其他帳號的已知費用推得：Dev ≤ 6.65（預算 10）、Prod ≤ 7.01（15）、Security ≤ 4.15（5）。部署密集期（12-10～22）日均推估約 USD 197／年，低於上限 300。
+
+| 服務 | 12-01～22 | 驅動因素 | 重新估算／年 | 原估（ADR-008） |
+|---|---|---|---|---|
+| GuardDuty | 0.85 | 部署次數（相關係數 Dev 1.00、Prod 0.97；94% 是 CloudTrail 管理事件） | 約 8（每月 20 輪） | 9 |
+| Security Hub CSPM | 1.38（全部 Prod） | 部分與部署有關（0.81） | 約 23（每月 20 輪） | 25 |
+| Config Dev | 2.08 | 全部 Lambda 程式碼改變的日子 | 約 34（12 月步調） | 18 |
+| Config Prod | 1.19 | 同上，另加其他資源變更 | 約 20（12 月步調） | 12 |
+| 合計 | | | **約 85**（重新檢討門檻 90） | 64 |
+
+- **Config 尖峰＝aws-sdk 更新**：Dev 22 天中 4 天（12-07 #87、12-15 #118、12-20 #134、12-22 #152）占 91%，每次 35–44 項。SDK 打包進每個函數 → 更新一次所有函數都改變。反例：12-21 部署 9 次、沒有 SDK 更新 → Dev Config 0 → 不是部署次數。
+- 2027-01-05 的選項（未決定）：① 維持；② aws-sdk 例行更新改為每月一次，安全更新仍即時（建議）；③ Dev recorder 排除 `AWS::Lambda::Function`；④ 關閉 Dev Config。
+- **教訓**：不要用尖峰期的日均 × 365 推估全年；先找驅動因素，再找反例。
 
 **(d) canary 延後的理由**：Prod 主要是每小時一輪的模擬訂單，觀察期間可能沒有流量；`api` 28 個函數、24 個整合要改接別名，而 DR 演練正要重建這個 stack；告警每環境 14 個已達上限。
 
@@ -1585,7 +1604,7 @@ P3 決定 4 的實作；PR3 決定 1–3 皆 A（Project `docs/session-notes/202
 | ✅ 2026-11-20 | P2a 資料湖基礎部署 Dev、Prod；Developer 許可集新增 Athena／Glue／lake；手動 T1–T7 通過（§3、§10.21，PR #78） |
 | ✅ 2026-11-20 | P2a-2 訂單事件 → Firehose → `raw/events/` 部署 Dev、Prod；Dev M1–M4（換行 14＝14＝14）、Prod M5（31＝31，全部 synthetic）通過；驗證腳本修正 #81（§10.21，PR #80、#81） |
 | ✅ 2026-11-20 | WAF 帳單確認：Free 方案訂閱後不再按時計費（§10.19） |
-| 有空時 | break-glass 第二個 MFA 裝置、紙本備份 |
+| ✅ 2026-12-23 | break-glass 第二個虛擬 MFA 裝置（原裝置保留，共 2 個）、紙本備份（與 MFA 裝置分開存放）；登入測試：錯誤驗證碼被拒、只用第二個裝置登入成功後立即登出 → 同時算本季測試（docs/13 §6），下次約 2027-03 |
 | 有空時 | 手動建立的預算日後改由 CDK 管理（或匯入） |
 | ✅ 2026-12-03 | 試用期決策點（提前一天）：GuardDuty 每年約 USD 9、管理帳號 EBS Malware 0（§7）；CSPM 發現 Security 帳號標準未停用 → 暫時放寬 SCP 停用並還原（§9）；ADR-008 定案（§11）；Dev Config 維持每日記錄（E2，1/5 再看，§8） |
 | ✅ 2026-11-10 | `.gitignore` 補強；`infra/app` 初始化；PR／Deploy workflow；pipeline-check stack 驗證 Dev、Prod 整條管線（§10.4，PR #1） |
@@ -1635,10 +1654,10 @@ P3 決定 4 的實作；PR3 決定 1–3 皆 A（Project `docs/session-notes/202
 | 待決 | 轉運／經停（ADR-032 補充 E8，P2b 只做直航）；庫存與到港連動（E2，目前補貨不看到港） |
 | ✅ 2026-12-03 | P2b-spike 結束：7 天統計、結論不採用（S1）、`shipment-dlq` 95 則確認來源後清空、stack 刪除、API key 撤銷（SSM 參數＋aisstream 網站，S2，§10.22） |
 | 2026-12-04 | Security 帳號 CSPM 的 16 筆 ACTIVE finding 封存為 0（`UpdatedAt` 不再更新就不影響費用，§9） |
-| 2026-12-05 後 | Cost Explorer：Security 帳號 `ComplianceCheck` 12-04 起為 0；Prod 約 70 次／天（§9） |
-| 2026-12-10 後 | GuardDuty 試用結束後第一週的實際費用 ≈ 預估（約 USD 0.75／月，§7） |
+| ✅ 2026-12-23 | Cost Explorer：Security 帳號 12-03 起沒有 `ComplianceCheck` 用量（停用標準有生效）；Prod 沒有部署日 41–47 次／天、部署密集日最多 204 次（§10.32） |
+| ✅ 2026-12-23 | GuardDuty 12-09 起收費：沒有部署日約 USD 0.0125／天，每輪 Dev＋Prod 部署約 +0.014 → 每月 20 輪約 USD 8／年，符合原估 9（§10.32） |
 | 2027-01-02 後 | Dev lake 的 `raw/positions/source=ais/`、`raw/ais-static/` 已由生命週期刪除（§10.22）；之後評估移除 `positions` 表 projection 的 `ais` 值與偵測器 schema 的 `ais` |
-| 2027-01-05 | 月度檢視：Dev Config 費用（ADR-008 E2）、告警超出組織免費額度的費用 |
+| 2027-01-05 | 月度檢視：Dev Config 費用（ADR-008 E2；12 月步調約 USD 34／年，尖峰來自 aws-sdk 更新，§10.32 有四個選項）、告警超出組織免費額度的費用 |
 | ✅ 2026-12-05 | P2c 公開頁海運旅程（§10.23，PR #103）：Dev M0–M3、Prod 首日（`none` 11、`domestic` 1、DLQ 0）通過 |
 | ✅ 2026-12-26 | P2c Prod P3：第一個 `kind sea` 公開頁（L-2026-007，`roast_date 2026-12-26`、`arrived_on 2026-12-25`、IDBLW → TWKEL、`schema 2`、`voyage.demo true`、禁止字串 0、DLQ 0；§10.23） |
 | jest 支援 glob 14 後 | Dependabot 警示 #9、#10（`glob`，dev-only）已 dismiss：jest 需要 `glob ^13`，修補只在 14.x → 屆時重新評估。**2026-12-06 新增 #16（infra）、#18（services）**：`glob` ≤ 14.0.5 都受影響、公告沒有修補版本 → Dependabot 的安全更新 job 每次 push 都失敗（不影響 CI／部署）；12-07 dismiss（Risk is tolerable：dev-only、jest 測試覆蓋率工具鏈） |
@@ -1674,12 +1693,14 @@ P3 決定 4 的實作；PR3 決定 1–3 皆 A（Project `docs/session-notes/202
 | DR 演練後 | UI-1 平台介面設計與 API 缺口 A1–A5（Project `docs/session-notes/2026-12-22-ui-design-plan.md`）→ UI-2 客戶前端 → UI-3 內部人員前端；溯源頁的登入狀態與返回鍵等 UI-2 上線再加 |
 | 下次修改溯源頁時 | 加上網站圖示（favicon，§10.31） |
 | ✅ 2026-12-23 | 工程面補強 (a)：驗證腳本 HTTP 逾時重試、TLS 1.1 測試修正（§10.32，PR #158）部署 Dev、Prod 並驗證 |
-| 2027-01-03 前 | 工程面補強 (b)：`CfnResource#addDependency` 3 處改為 `addResourceDependency`（範本不變，§10.32） |
+| ✅ 2026-12-26 | 工程面補強 (c)：覆蓋率門檻（§10.32，PR #159）部署 Dev、Prod 並驗證 |
+| ✅ 2026-12-26 | 工程面補強 (b)：`CfnResource#addDependency` 3 處改為 `addResourceDependency`（§10.32；範本不變） |
 | 升級 `aws-cdk-lib` 主要版本前 | 確認 cdk-nag 已不再讀取 `CfnEventBusPolicy#principal`（§10.30） |
 | DR 演練後 | 工程面補強 (d)：評估 Lambda canary／別名（§10.32） |
 | 每週 | Dependabot alert #21：jest 改用 glob 14 後由 Dependabot PR 修正；`infra/app`、`services` 同樣是 glob 13.0.7（§10.30） |
-| 2026-12-23 後 | Cost Explorer 可依 `module`／`env` 標籤分組（12-21 啟用，§5）；12-21 之前的費用顯示為 `No tag key`，屬正常 |
-| 下次 Security 帳號 CloudShell 操作時 | `cdk diff brewline-security-access-analyzer` 確認 #138 部署後 `Description`／`BootstrapVersion` 殘留已消失（§10.27、§10.28）；OIDC 兩個 stack 的 `BootstrapVersion` 殘留在下一次資源變更時補上 |
+| ✅ 2026-12-23 | Cost Explorer 標籤分組生效：12-21 起有 `module` 12 個值、`env` dev／prod／security；12-20 全部無標籤（不回溯）。約 95% 的費用沒有標籤（主要是 Config、Security Hub、GuardDuty 等帳號層級服務）→ 要搭配服務分組看 |
+| ✅ 2026-12-23 | Security 帳號 `cdk diff`（`2530815`）：`access-analyzer` 差異 0、`Description` 已補上（匯入殘留隨 #138 的資源變更消失）；兩個偵測 stack 差異 0（use1 只有 CDK metadata）；三個 stack 終止保護 `True`；Access Analyzer `ACTIVE` 0 |
+| 下次 OIDC stack 有資源變更時 | Dev、Prod `github-oidc` 的 `BootstrapVersion` 匯入殘留會一起補上（§10.28） |
 | ✅ 2026-11-23 | P2b-spike 前置：aisstream API key（本人以 GitHub 登入建立）存 Dev SSM SecureString `/brewline/dev/ais/api-key`（資料層 CMK、Standard、版本 1）；正向 Dev Admin 解密長度正確（不印值）；反向 Developer `--with-decryption` → `kms:Decrypt … no identity-based policy allows`（不解密看得到名稱） |
 | ✅ 2026-11-26 | Developer 許可集加 `AlarmsReadOnly`（`cloudwatch:DescribeAlarms`／`DescribeAlarmHistory`，台北限定，§3） |
 | ✅ 2026-11-23 | 管理帳號 Secrets Manager 的 USD 0.00003：18 個已啟用區域 secret 皆 0（含排定刪除）；費用全是 `APIRequest`（東京 3＋us-east-1 3 次），CloudTrail 顯示是 `resource-explorer-2` 的 `ListSecrets`（管理帳號有 Resource Explorer 索引，免費）→ 不需處理。附帶：Prod 台北每天 4 次 `ListSecrets` 來自 `configLambdaExecution`（FSBP `SecretsManager.*` 的 Config 定期規則），組織 11 月合計約 USD 0.00036 |
