@@ -44,22 +44,19 @@ function definition(t: Template): { States: Record<string, Record<string, unknow
 describe.each(['dev', 'prod'] as const)('ProcurementStack (%s)', (envName) => {
   const { app, stack, t } = build(envName);
   const cfg = ENVIRONMENTS[envName];
-  // Dev 三個來源；Prod 在 IMF 書面確認前只有兩個（規格 H1）/ Dev has 3 sources; Prod 2 until IMF confirms.
+  // Dev、Prod 都是三個來源（Prod 的 IMF 自 2026-12-28 依 Special Terms 開啟）/ Both environments enable all three sources.
   const enabled = cfg.procurement.sources;
   const curatedOf = (x: string) => ({ 'cbc-fx': 'fx_usd_twd_daily', 'open-meteo': 'origin_weather_daily', 'imf-pcps': 'coffee_price_monthly' })[x]!;
   const rawOf = (x: string) => `procurement_${x.replace('-', '_')}`;
 
-  test('enabled sources: Dev = all three, Prod = without IMF until written confirmation; ENABLED_SOURCES matches', () => {
-    expect(enabled).toEqual(envName === 'dev' ? ['cbc-fx', 'open-meteo', 'imf-pcps'] : ['cbc-fx', 'open-meteo']);
+  test('enabled sources: Dev and Prod = all three; ENABLED_SOURCES matches', () => {
+    expect(enabled).toEqual(['cbc-fx', 'open-meteo', 'imf-pcps']);
     t.hasResourceProperties('AWS::Lambda::Function', {
       FunctionName: `brewline-${envName}-procurement-ingest`,
       Environment: { Variables: Match.objectLike({ ENABLED_SOURCES: enabled.join(',') }) },
     });
-    if (envName === 'prod') {
-      const all = JSON.stringify(t.toJSON());
-      expect(all).not.toContain('imf-pcps');
-      expect(all).not.toContain('coffee_price_monthly');
-    }
+    const all = JSON.stringify(t.toJSON());
+    expect(all).toContain('coffee_price_monthly');
   });
 
   test('ingest: standard function with a fixed role name, concurrency 1, async retries 2 → procurement-dlq; test hooks only in Dev', () => {
