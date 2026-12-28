@@ -10,7 +10,7 @@
     "synth": "cdk synth"
   },
   "devDependencies": {
-    "@swc/core": "^1.16.30",
+    "@swc/core": "^1.16.32",
     "@swc/jest": "^0.2.39",
     "@types/jest": "^30",
     "@types/node": "^24.19.5",
