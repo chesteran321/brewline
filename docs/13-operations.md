@@ -159,7 +159,7 @@
 3. **通過條件**：RTO ≤ 4 小時（SCP 放寬 → smoke 通過）；RPO ≤ 5 分鐘；manifest `itemCount`＝`ImportedItemCount`、`ErrorCount` 0；抽樣商品與訂單兩區相同。
 4. **收尾**：刪除 drill stack、匯入的表、東京 CMK（排程刪除）、匯出物件、bootstrap → 東京資源盤點 0 → 還原 SCP 並讀回 → 隔天 Cost Explorer 無殘留。
 5. **已知 RTO 缺口（寫進報告）**：notify（SES 要在新區域重新驗證網域）、simulator、edge／trace（全域資源）、lake／shipment／procurement（S3 不在 PITR 範圍）。
-6. **演練與 SCP 變更都算 Prod 變更**：12-24、12-25 不做。
+6. **演練與 SCP 變更都算 Prod 變更**：12-24、12-25 不做。例外：只改文件、範本不變（應用 stack `no changes`）的 PR，它的 Prod 部署可以核准（2026-12-25 PR #160，2026-12-28 每週檢視決定）。
 
 - v0.1 的 ap-southeast-1、`env=drill` 標籤例外、每小時 ttl 清除 Lambda 都不採用（status §4.3）。
 
