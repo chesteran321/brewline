@@ -11,10 +11,10 @@ env_name="${1:?usage: verify-procurement-stack.sh <dev|prod> <outputs.json>}"
 outputs="${2:?usage: verify-procurement-stack.sh <dev|prod> <outputs.json>}"
 region=ap-east-2
 stack="brewline-${env_name}-procurement"
-# 啟用的來源＝config `procurement.sources`（IMF 在 Prod 等書面確認，規格 H1）/ Enabled sources per config.
+# 啟用的來源＝config `procurement.sources`（Prod 自 2026-12-28 也啟用 IMF）/ Enabled sources per config.
 case "$env_name" in
   dev)  want_termination_protection=false; want_hooks=true;  sources=(cbc-fx open-meteo imf-pcps) ;;
-  prod) want_termination_protection=true;  want_hooks=false; sources=(cbc-fx open-meteo) ;;
+  prod) want_termination_protection=true;  want_hooks=false; sources=(cbc-fx open-meteo imf-pcps) ;;
   *) echo "unknown env: $env_name" >&2; exit 2 ;;
 esac
 declare -A curated_of=([cbc-fx]=fx_usd_twd_daily [open-meteo]=origin_weather_daily [imf-pcps]=coffee_price_monthly)
@@ -216,7 +216,7 @@ check "Curate PutObject curated table"          "$(sim "$crole" s3:PutObject "${
 check "Curate PutObject quarantine/cbc-fx/"     "$(sim "$crole" s3:PutObject "${lake_arn}/quarantine/cbc-fx/dt=2026-12-14/x")" "allowed"
 check "Curate DeleteObject raw/open-meteo/"     "$(sim "$crole" s3:DeleteObject "${lake_arn}/raw/open-meteo/dt=2026-12-14/x")" "allowed"
 check "Curate PutObject weather table"          "$(sim "$crole" s3:PutObject "${lake_arn}/curated/origin_weather_daily/snapshot=2026-12-14/x")" "allowed"
-# IMF：Dev 有權限；Prod 在書面確認前沒有任何 IMF 權限、排程、表（P4）/ IMF: allowed in Dev; nothing at all in Prod (P4).
+# IMF：啟用的環境有權限；未啟用時沒有任何 IMF 權限、排程、表（P4）/ IMF: allowed where enabled; nothing at all otherwise (P4).
 if $has_imf; then want_imf=allowed; else want_imf=implicitDeny; fi
 check "Ingest PutObject raw/imf-pcps/ (${want_imf})"   "$(sim "$irole" s3:PutObject "${lake_arn}/raw/imf-pcps/dt=2026-12-14/x")" "$want_imf"
 check "Curate PutObject coffee table (${want_imf})"   "$(sim "$crole" s3:PutObject "${lake_arn}/curated/coffee_price_monthly/snapshot=2026-12-14/x")" "$want_imf"

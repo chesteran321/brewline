@@ -225,8 +225,8 @@ export interface ProcurementSettings {
   readonly allowTestHooks: boolean;
   /**
    * 這個環境啟用的來源（排程、IAM 前綴、raw 規則、Glue 表、狀態機都只涵蓋這些）。
-   * IMF（`imf-pcps`）在 Prod 等 IMF 書面確認後才加（規格 H1、DATA-001）。
-   * Sources enabled in this environment. IMF joins Prod only after IMF's written confirmation.
+   * IMF（`imf-pcps`）在 Prod 自 2026-12-28 依 IMF Special Terms for Statistical Data 開啟（DATA-001、DS-02）。
+   * Sources enabled in this environment. IMF is enabled in Prod since 2026-12-28 under the IMF Special Terms for Statistical Data.
    */
   readonly sources: readonly SourceId[];
   /**
@@ -410,8 +410,8 @@ export const ENVIRONMENTS: Record<EnvName, BrewlineEnv> = {
       smokeTable: false,
       orderEventsLogRetentionDays: 30,
     },
-    // Prod 拒絕注入與 now；IMF 等書面確認（2026-12-14 已寄信）/ Prod rejects the test hooks; IMF awaits written confirmation.
-    procurement: { allowTestHooks: false, sources: ['cbc-fx', 'open-meteo'], agingThresholdMonths: 6 },
+    // Prod 拒絕注入與 now；IMF 依 Special Terms for Statistical Data 開啟（2026-12-28：寄信後只收到導向 CCC 的自動回覆）/ Prod rejects the test hooks; IMF enabled under the IMF Special Terms for Statistical Data.
+    procurement: { allowTestHooks: false, sources: ['cbc-fx', 'open-meteo', 'imf-pcps'], agingThresholdMonths: 6 },
   },
 };
 
