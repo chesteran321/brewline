@@ -402,6 +402,8 @@
 - 教訓（2026-11-19）：`batch-update-findings` 回報 `UnprocessedFindings = 0` 後立刻讀回仍是舊備註；先確認 finding ID 只有 1 筆且正確，等 30 秒再讀就是新的 → **最終一致**，不需要重做寫入。
 - CLI：`--note` 的文字含逗號時不可用簡寫語法（會被切成 list）→ 用 `jq -n` 產生 JSON。
 
+**2026-12-28 `S3.9` 漏網 2 筆（每週檢視，docs/13 §6）**：`brewline-prod-lake-…`、`brewline-prod-athena-results-…`（P2a，first observed 11-20 04:05Z）從建立起就是 `FAILED`／`NEW` → 11-20 確認 100% 之後，分數其實是 **99%**；MEDIUM 不寄信，所以 5 週沒被發現。不開存取日誌的理由早已寫在 `lake-stack.ts` 的 cdk-nag `AwsSolutions-S1` acknowledge，只是沒同步到 CSPM → 兩筆各附針對資源的理由設為 SUPPRESSED（Security Admin，`batch-update-findings`，`jq -n` 產生 JSON、每個 bucket 先確認剛好 1 筆）→ 30 秒後讀回：4 筆 `S3.9` 都是 SUPPRESSED、溯源與 CDK assets 的舊備註逐字不變；依控制項推算 PASSED 152／FAILED 0 → **100%**。`S3.9` 的 SUPPRESSED 現在是 4 筆（溯源、CDK assets、lake、athena-results）。
+
 ---
 
 ## 10. CI/CD 基礎 / GitHub & CDK
@@ -1711,6 +1713,7 @@ P3 決定 4 的實作；PR3 決定 1–3 皆 A（Project `docs/session-notes/202
 | ✅ 2026-11-17 | D7②：`scp-budget-lockdown` 加上 `cognito-idp:AdminInitiateAuth`，掛 Dev OU 實測後移除（§4.4） |
 | nodejs26.x GA 後（預計 2026-11 底） | 評估 Lambda 升級到 Node 26（本機、CI、`Runtime`），移除 `LATEST_RUNTIME_ACK`（ADR-023 修訂） |
 | ✅ P3（d） | 2026-12-21～22 結案：唯讀比對發現 `Config.1` FAILED → recorder 57 → 59 種 → `Config.1`、`SQS.3`、`AutoScaling.3` 全部 `PASSED`／`RESOLVED`（§8、§9、§10.27） |
+| ✅ 2026-12-28 | 每週檢視（docs/13 §6）：Dependabot PR 0、alert 只有 #21（jest 30.5.2 的 `@jest/reporters`／`jest-config`／`jest-runtime` 與 `test-exclude` 8.0.0 仍要求 glob `^13.0.6` → 決定 A 維持）；CSPM 中／低新發現 0、GuardDuty 中／低 0（台北、us-east-1）、Access Analyzer `ACTIVE` 0；**FSBP 99% → 100%**（`S3.9` lake、athena-results，§9）；Dev／Prod 告警 14／非 OK 0（7 天內只有 12-21 P3b 部署與 Dev 通知測試）、DLQ 10 個皆 0；Deploy 12-21～28 全部成功；12-25 文件 PR #160 的 Prod 部署 → docs/13 RB-DR-01 補上例外 |
 
 ---
 
@@ -1750,3 +1753,6 @@ P3 決定 4 的實作；PR3 決定 1–3 皆 A（Project `docs/session-notes/202
 - 反向測試的上傳一律看錯誤原因：`aws s3 cp --quiet` 失敗時不印訊息 → 用 `aws s3api put-object … 2>&1`（2026-12-09）。
 - 採購 curate（§10.25）：判斷成功看執行歷程最後一個狀態（`get-execution-history --reverse-order --max-results 4`）是 `SnapshotWritten`；`Quarantined` 也是 `SUCCEEDED`。找原因：`get-execution-history --max-results 200 --query 'events[?stateEnteredEventDetails].stateEnteredEventDetails.name'` 裡的 `Reason_*`，再下載 `quarantine/<source>/` 的檔案用 `jq` 重算。手動操作（Admin）：`lambda invoke` `{"source":"<id>","backfill":true}`（第一個快照）、`{"check":"freshness"}`；Dev 另有 `inject`、`now`。
 - Powertools 日誌：`{ $.message = "freshness" }` 這類 JSON filter 在 procurement log group 搜不到（原因未查清）→ 用全文篩選 `'"freshness"'`＋`jq 'fromjson?'` 解析（2026-12-14）。
+- 新增 S3 bucket（或任何資源）後，**部署後要回頭看 CSPM**：cdk-nag 的 acknowledge 只在 synth 時生效，不會同步到 Security Hub（2026-12-28：lake 的 2 個 bucket `S3.9` 漏網 5 週，§9）。
+- Prod 沒有開 consolidated control findings：CSPM 的 `GeneratorId` 是 `aws-foundational-security-best-practices/v/1.0.0/<控制項>`，不是 `security-control/…`。CLI 推算分數前先確認輸入筆數 > 0（篩選錯誤會得到空集合，被算成 0%，2026-12-28）。
+- 批次寫入要「先全部檢查、再全部寫入」（兩個迴圈）；檢查與寫入放在同一個迴圈時，後面的 STOP 擋不住前面已經寫入的（2026-12-28）。
