@@ -11,7 +11,7 @@
 | 編號 ID | 來源 Source | 取得方式 Access | 授權重點 License terms | 出處標示 Attribution | 查證 Verified |
 |---|---|---|---|---|---|
 | DS-01 | aisstream.io | WebSocket，免費 API key（只在 Dev P2b-spike，2026-11-26～12-03） | **沒有正式使用條款**：官方 2023 年的留言表示目前沒有使用限制、沒有 SLA；BETA；只有岸基 AIS（非洲、南美覆蓋弱） | 依官方條款（未公開任何資料） | 部分 Partial；**不採用**（ADR-032 D2，2026-12-03：6 個出口港只有 PABLB 有資料、執行成功率 69%、連線 30%；stack 刪除、key 撤銷，資料 30 天生命週期刪除，status §10.22） |
-| DS-02 | **IMF Primary Commodity Price System（PCPS）**：`PCOFFOTM`、`PCOFFROB`（US cents per pound；基準價為 ICO 紐約現貨價，IMF 換算月平均）。**取代 FRED** | SDMX 3.0 REST `api.imf.org/external/sdmx/3.0/data/dataflow/IMF.RES/PCPS/…`，**免 key**（2026-12-14 實測）；SDMX-JSON 2.0 | IMF Copyright and Usage：統計資料特別條款點名涵蓋 Primary Commodity Prices，允許下載、擷取、衍生、發布（須顯名、不破壞完整性、商業再利用要申請）；一般條款「系統化下載需書面許可」有模糊地帶 → **Prod 等 IMF 書面確認**（2026-12-14 寄信；回覆只記日期與結論）；LLM 訓練需明確許可（DATA-003）。**FRED 不採用**：FRED 條款 (p) 禁止儲存、快取、併入資料庫（非商業也一樣），API 條款另禁 AI 用途 | 「Source: International Monetary Fund, Primary Commodity Price System (PCPS)」附連結；基準價來源 ICO | 是 Yes（2026-12-13／14；Prod 待書面確認） |
+| DS-02 | **IMF Primary Commodity Price System（PCPS）**：`PCOFFOTM`、`PCOFFROB`（US cents per pound；基準價為 ICO 紐約現貨價，IMF 換算月平均）。**取代 FRED** | SDMX 3.0 REST `api.imf.org/external/sdmx/3.0/data/dataflow/IMF.RES/PCPS/…`，**免 key**（2026-12-14 實測）；SDMX-JSON 2.0 | IMF Copyright and Usage：統計資料特別條款點名涵蓋 Primary Commodity Prices，允許下載、擷取、衍生、發布（須顯名、不破壞完整性、商業再利用要申請）；一般條款「系統化下載需書面許可」有模糊地帶 → 2026-12-14 寄信詢問，只收到導向 Copyright Clearance Center 的自動回覆（沒有人工回覆）→ **2026-12-28 依統計資料特別條款在 Prod 啟用**：非商業、每週一次官方 SDMX API 請求（46 列）、已顯名；IMF 日後若表示不同意 → 從 Prod `procurement.sources` 移除即可（未啟用的來源不留資源）；LLM 訓練需明確許可（DATA-003）。**FRED 不採用**：FRED 條款 (p) 禁止儲存、快取、併入資料庫（非商業也一樣），API 條款另禁 AI 用途 | 「Source: International Monetary Fund, Primary Commodity Price System (PCPS)」附連結；基準價來源 ICO | 是 Yes（2026-12-13／14；Prod 2026-12-28 啟用） |
 | DS-03 | Open-Meteo Historical Weather（`archive-api`，**`models=era5`**） | REST，免 key；8 個代表點一次請求。**P2f 1991–2020 基準**：一次性回補 1990-12-02～2020-12-31、只取降雨、每點一個請求（每點約 10,988 ÷ 14 ≈ 785 次計次；回應沒有用量標頭）；2026-12 實測每點 3.6–24.98 秒、約 200 KB | 免費 API 只限非商業；每分鐘 600、每小時 5,000、每日 10,000、每月 300,000 次；資料 CC BY 4.0；上游 ERA5（© ECMWF／Copernicus，CC BY 4.0）；ERA5 延遲約 5–7 天。基準表是計算結果，只在內部 staff API 回傳（DATA-002） | 「Weather data by Open-Meteo.com」附連結；「ERA5 reanalysis, © ECMWF, Copernicus Climate Change Service, accessed via Open-Meteo」 | 是 Yes（2026-12-13） |
 | DS-04 | ECB 參考匯率 | XML / CSV / SDMX，免 key | 可自由使用，須註明 ECB，修改要說明；「僅供參考」。**沒有 TWD、COP、ETB、KES → P2e 不實作** | 「Source: ECB statistics.」 | 是 Yes（2026-12-13，未使用） |
 | DS-05 | 央行「銀行間市場新臺幣對美元收盤匯率」（data.gov.tw **7232**；原始資料台北外匯經紀） | WebAPI `cpx.cbc.gov.tw/api/OpenData/FTDOpenData_Day`，免 key；JSON，2008-01-02 起每個營業日一筆（metadata 的「每 1 年」與實際不符，以 API 為準） | **政府資料開放授權條款第 1 版**：任何目的、可修改與散布；**未依附件格式顯名則授權自始不生效**；依第 4.2 條，依 CC BY 4.0 使用亦屬符合 | 「中央銀行 銀行間市場新臺幣對美元收盤匯率（data.gov.tw/dataset/7232）。此開放資料依政府資料開放授權條款（Open Government Data License）進行公眾釋出…https://data.gov.tw/license」 | 是 Yes（2026-12-13） |
@@ -35,7 +35,7 @@
 | DATA-005 | 前端設「資料來源」頁集中列出所有出處 / Central attribution page |
 | DATA-006 | 若專案商業化，DS-02（IMF 商業再利用要申請）、DS-03（Open-Meteo 付費方案）須改為付費方案或替換；DS-01 已不使用 / Replace on commercialization |
 
-- DATA-001 實際套用：DS-01 只在 Dev spike；DS-02（IMF）Prod 在書面確認前不啟用（config `procurement.sources`）。
+- DATA-001 實際套用：DS-01 只在 Dev spike；DS-02（IMF）Prod 原本等書面確認、不啟用；2026-12-28 依 IMF 統計資料特別條款啟用（config `procurement.sources`，見 DS-02）。
 
 ## 2. 資料分級 / Data Classification
 
